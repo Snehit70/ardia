@@ -88,12 +88,59 @@ test("--skill reaches the command on its own or after shared options", HANDS_OVE
   }
 });
 
-test("--version and --help after a command-only shared option reach the command, but stay with the browser on their own or after --data-dir", HANDS_OVER, (t) => {
+test("--version and --help after a command-only shared option reach the command, but stay with the launcher on their own or after --data-dir", HANDS_OVER, (t) => {
   for (const args of [["--port", "9222", "-h"], ["--json", "--version"], ["--ws=ws://127.0.0.1:1/x", "--help"], ["--data-dir", "ROOT/d", "--timeout", "5", "--help"]]) {
     assert.deepEqual(launch(t, args), args.map((arg) => `command ${arg}`), args.join(" "));
   }
-  for (const args of [["--version"], ["--help"], ["-h"], ["--data-dir", "ROOT/d", "--version"], ["--data-dir=ROOT/d", "-h"]]) {
-    assert.deepEqual(launch(t, args), args.map((arg) => `browser ${arg}`), args.join(" "));
+  for (const args of [["--help"], ["-h"], ["--data-dir", "ROOT/d", "--help"], ["--data-dir=ROOT/d", "-h"]]) {
+    assert.equal(launch(t, args)[0], "Usage: ardia [--data-dir DIR] [switches] [URL or file]...", args.join(" "));
+  }
+  for (const args of [["--version"], ["--data-dir", "ROOT/d", "--version"]]) {
+    assert.deepEqual(launch(t, args, { setup: packagedVersion("0.2.52") }), ["Ardia 0.2.52 (Chromium 159.0.8154.112)"], args.join(" "));
+  }
+});
+
+function packagedVersion(version, engine = 'printf "Chromium 159.0.8154.112 (Chromium 159.0.8154.112)\\n"') {
+  return (root) => {
+    writeFileSync(join(root, "lib/ardia/VERSION"), version);
+    executable(join(root, "lib/ardia/ardia"), `[[ "$1" == --version ]] && { ${engine}; exit 0; }\nprintf "browser %s\\n" "$@"`);
+  };
+}
+
+test("--help prints usage instead of Chromium's man page lookup, with or without the command, a sandbox or a Flatpak", (t) => {
+  const usage = "Usage: ardia [--data-dir DIR] [switches] [URL or file]...";
+  for (const options of [{}, { command: null }, { namespaces: false, command: null }, { flatpak: true, namespaces: false, command: null, env: { FLATPAK_ID: "dev.ardia.Ardia" } }]) {
+    const printed = launch(t, ["--help"], options);
+    assert.equal(printed[0], usage, JSON.stringify(options));
+    assert.ok(printed.includes("  --version        print Ardia's version"), printed.join("\n"));
+    assert.ok(!printed.some((line) => line.startsWith("browser ") || line.startsWith("cobalt ")), printed.join("\n"));
+  }
+});
+
+test("--version prints Ardia's packaged version and the engine's Chromium version, even without a sandbox or inside the Flatpak", (t) => {
+  assert.deepEqual(launch(t, ["--version"], { setup: packagedVersion("0.2.52-nightly.9\n") }), ["Ardia 0.2.52-nightly.9 (Chromium 159.0.8154.112)"]);
+  assert.deepEqual(launch(t, ["--version"], { namespaces: false, command: null, setup: packagedVersion("0.2.52") }), ["Ardia 0.2.52 (Chromium 159.0.8154.112)"]);
+  assert.deepEqual(
+    launch(t, ["--version"], { flatpak: true, namespaces: false, command: null, env: { FLATPAK_ID: "dev.ardia.Ardia" }, setup: packagedVersion("0.2.52") }),
+    ["Ardia 0.2.52 (Chromium 159.0.8154.112)"],
+  );
+});
+
+test("--version prints only Ardia's version when the engine doesn't report a Chromium version", (t) => {
+  assert.deepEqual(launch(t, ["--version"], { setup: packagedVersion("0.2.52", "exit 1") }), ["Ardia 0.2.52"]);
+  assert.deepEqual(launch(t, ["--version"], { setup: packagedVersion("0.2.52", 'printf "something else\\n"') }), ["Ardia 0.2.52"]);
+});
+
+test("--version without a valid VERSION file, as in a dev package, still asks the browser", (t) => {
+  assert.deepEqual(launch(t, ["--version"]), ["browser --version"]);
+  for (const version of ["", "\n", "garbage", "0.2", "0.2.52 extra", "0.2.52-Nightly.9", "../0.2.52"]) {
+    assert.deepEqual(launch(t, ["--version"], { setup: (root) => writeFileSync(join(root, "lib/ardia/VERSION"), version) }), ["browser --version"], JSON.stringify(version));
+  }
+});
+
+test("--version or --help after a browser switch, URL or -- still goes to the browser", (t) => {
+  for (const args of [["--incognito", "--version"], ["https://example.com", "--help"], ["--", "--version"], ["--", "-h"]]) {
+    assert.deepEqual(launch(t, args, { setup: packagedVersion("0.2.52") }), args.map((arg) => `browser ${arg}`), args.join(" "));
   }
 });
 

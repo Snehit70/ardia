@@ -191,8 +191,11 @@ echo "ok   libraries resolve"
 [ "$(stat -c "%a %U" /usr/lib/ardia/chrome-sandbox)" = "4755 root" ] || fail "chrome-sandbox is not setuid root"
 echo "ok   chrome-sandbox is setuid root"
 version=$(/usr/bin/ardia --version) || fail "ardia --version exited $?"
+packaged=$(cat /usr/lib/ardia/VERSION)
+[[ "$version" == "Ardia $packaged (Chromium "*")" ]] || fail "ardia --version printed $version, not Ardia $packaged with its Chromium version"
 echo "ok   $version"
-[ "$(/usr/lib/ardia/chrome --version)" = "$version" ] || fail "/usr/lib/ardia/chrome, the path a browser from before the rename relaunches, does not run ardia"
+engine=$(/usr/lib/ardia/ardia --version) || fail "/usr/lib/ardia/ardia --version exited $?"
+[ "$(/usr/lib/ardia/chrome --version)" = "$engine" ] || fail "/usr/lib/ardia/chrome, the path a browser from before the rename relaunches, does not run ardia"
 echo "ok   /usr/lib/ardia/chrome still runs ardia"
 for class in ardia-little ardia-settings ardia-import; do
   grep -q "^StartupWMClass=$class$" "/usr/share/applications/$class.desktop" || fail "no $class.desktop for the $class windows"

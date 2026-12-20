@@ -810,6 +810,10 @@ python3 scripts/linux/package.py \
   Command Line plugin's copy at `${XDG_DATA_HOME:-$HOME/.local/share}/ardia-gpui/ProgramsV3/cli/current/bin/ardia`. Where this
   launcher is the system `ardia`, Ardia links `~/.local/bin/ardia` to the same launcher (`spec/cli.md`), so both
   PATH orders reach the launcher and the browser still opens bare, for URLs, files, `--incognito` and `--new-window`.
+  `--version`, `--help` or `-h` as the first argument, or right after `--data-dir`, stays with the launcher, before the
+  sandbox check: `--version` prints `Ardia <lib/ardia/VERSION> (Chromium <engine version>)` and `--help` a usage text,
+  where Chromium would print only its own version and look for a `man ardia` page that no package ships. A package
+  without a valid `VERSION` (a dev package) leaves `--version` to the browser.
 - **`.deb`.** Installs under `/usr` (`/usr/bin/ardia` links the launcher), with `chrome-sandbox` setuid root, the
   polkit policy and the AppArmor profile; details under Debian package below.
 - **`.rpm`.** The `.deb`'s `/usr` tree with rpm's dependency generator; details under RPM package below.
@@ -937,7 +941,8 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   `ubuntu:24.04` containers (Ubuntu with the apparmor package): the dependencies resolve, `libEGL.so.1`, `libGL.so.1`,
   `libvulkan.so.1`, a Vulkan driver and a Mesa EGL/GL driver are installed, a build from before the rename (this `.deb` with the browser
   moved back to `lib/ardia/chrome` and the profile attached there) upgrades to it while its browser runs, and that
-  browser relaunches through `lib/ardia/chrome` into `lib/ardia/ardia`, `ldd` finds every library, `ardia --version` runs,
+  browser relaunches through `lib/ardia/chrome` into `lib/ardia/ardia`, `ldd` finds every library, `ardia --version` prints
+  `Ardia <VERSION> (Chromium <version>)`,
   `chrome-sandbox` is setuid root, the browser alternatives and `curl` are there, the profile appears only with the
   4.0 ABI, and `apt purge` leaves the file system as it was before the install. apt retries each download and each
   image pull is retried, so a network flake doesn't fail it.
@@ -1029,7 +1034,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   one through `dnf upgrade` or `zypper refresh` and `update`, while a `repomd.xml` changed after signing and the same
   package signed by another key are refused, over their signatures; the dependencies resolve, the older build
   upgrades to it from its file, its own file goes and `lib/ardia/chrome` becomes the relaunch script, `rpm --verify` passes, `rpm -qc` lists the two repository
-  files, `ldd` finds every library, `ardia --version` runs, `chrome-sandbox` is setuid root, the desktop entries
+  files, `ldd` finds every library, `ardia --version` prints `Ardia <VERSION> (Chromium <version>)`, `chrome-sandbox` is setuid root, the desktop entries
   validate, the policy has no update action, `ardia-update kind` is `managed`, the package marker says `rpm`, and
   removing it leaves the file system
   as it was (the desktop and icon caches the distribution regenerates aside), but for an edited `ardia.repo`, which

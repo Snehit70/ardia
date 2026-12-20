@@ -59,6 +59,54 @@ if [[ $EUID -ne 0 && -f "$ardia_command" && -x "$ardia_command" ]] && names_a_co
   exec "$ardia_command" "$@"
 fi
 
+asked_of_launcher() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --data-dir) shift; [[ $# -gt 0 && "$1" != -* ]] && shift ;;
+      --data-dir=*) shift ;;
+      --version | --help | -h) printf '%s' "$1"; return 0 ;;
+      *) return 1 ;;
+    esac
+  done
+  return 1
+}
+
+version_line='^[0123456789]+\.[0123456789]+\.[0123456789]+(-[abcdefghijklmnopqrstuvwxyz]+\.[0123456789]+)?$'
+print_version() {
+  local line="" engine="" chromium=""
+  [[ -f "$here/VERSION" ]] || return 1
+  IFS= read -r line <"$here/VERSION" || [[ -n "$line" ]] || return 1
+  [[ "$line" =~ $version_line ]] || return 1
+  read -r engine chromium _ < <("$browser" --version 2>/dev/null)
+  if [[ "$engine" == Chromium && -n "$chromium" ]]; then
+    printf 'Ardia %s (Chromium %s)\n' "$line" "$chromium"
+  else
+    printf 'Ardia %s\n' "$line"
+  fi
+}
+
+print_help() {
+  cat <<'EOF'
+Usage: ardia [--data-dir DIR] [switches] [URL or file]...
+       ardia <command> [arguments]
+
+Opens Ardia, or opens the URLs and files you give it in Ardia.
+
+  --data-dir DIR   keep Ardia's data in DIR
+  --version        print Ardia's version
+  -h, --help       print this help
+
+Chromium switches pass through, for example --ozone-platform=x11.
+With the Command Line plugin installed, commands such as ardia tabs and
+ardia browse control a running Ardia. ardia browse --help explains one.
+EOF
+}
+
+case "$(asked_of_launcher "$@")" in
+  --help | -h) print_help; exit 0 ;;
+  --version) print_version && exit 0 ;;
+esac
+
 number() {
   if [[ -r "$1" ]]; then tr -dc '0-9' < "$1"; else printf '%s' "$2"; fi
 }

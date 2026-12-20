@@ -8,7 +8,7 @@ libraries and Mesa drivers that the browser and the GPUI shell load at runtime
 are installed, a build from before the browser was renamed
 upgrades to it while its browser runs, and that browser relaunches through
 lib/ardia/chrome into lib/ardia/ardia, every library the ardia binary needs is found, ardia
---version runs, chrome-sandbox is setuid root, ardia is an x-www-browser
+--version prints the packaged Ardia version, chrome-sandbox is setuid root, ardia is an x-www-browser
 alternative that survives a rolled-back deconfigure or remove, curl is there for the bundled CLI installer, the AppArmor profile
 is written only where AppArmor reads the 4.0 ABI, and apt purge leaves the file
 system as it was before the install. The images default to debian:13 and
@@ -138,8 +138,11 @@ echo "ok   EGL, GL and Vulkan libraries and drivers are installed"
 [ "$(stat -c "%a %U" /usr/lib/ardia/chrome-sandbox)" = "4755 root" ] || fail "chrome-sandbox is not setuid root"
 echo "ok   chrome-sandbox is setuid root"
 version=$(/usr/bin/ardia --version) || fail "ardia --version exited $?"
+packaged=$(cat /usr/lib/ardia/VERSION)
+[[ "$version" == "Ardia $packaged (Chromium "*")" ]] || fail "ardia --version printed $version, not Ardia $packaged with its Chromium version"
 echo "ok   $version"
-[ "$(/usr/lib/ardia/chrome --version)" = "$version" ] || fail "/usr/lib/ardia/chrome, the path a browser from before the rename relaunches, does not run ardia"
+engine=$(/usr/lib/ardia/ardia --version) || fail "/usr/lib/ardia/ardia --version exited $?"
+[ "$(/usr/lib/ardia/chrome --version)" = "$engine" ] || fail "/usr/lib/ardia/chrome, the path a browser from before the rename relaunches, does not run ardia"
 echo "ok   /usr/lib/ardia/chrome still runs ardia"
 grep -qx "Exec=/usr/bin/ardia %U" /usr/share/applications/ardia.desktop || fail "the desktop entry does not run /usr/bin/ardia"
 for name in ardia-little ardia-settings ardia-import; do
