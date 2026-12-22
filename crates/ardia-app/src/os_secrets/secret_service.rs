@@ -352,7 +352,7 @@ pub mod chromium {
             ("brave", "brave", "Brave"),
             ("edge", "microsoft-edge", "Microsoft Edge"),
             ("vivaldi", "vivaldi", "Vivaldi"),
-            ("opera", "opera", "Opera"),
+            ("opera", "chromium", "Chromium"),
             ("helium", "chromium", "Chromium"),
         ];
         ENTRIES
@@ -858,10 +858,12 @@ mod tests {
             chromium::safe_storage("edgeDev").unwrap().application,
             "microsoft-edge"
         );
-        assert_eq!(
-            chromium::safe_storage("helium"),
-            chromium::safe_storage("chromium")
-        );
+        for keeps_the_chromium_name in ["helium", "opera"] {
+            assert_eq!(
+                chromium::safe_storage(keeps_the_chromium_name),
+                chromium::safe_storage("chromium")
+            );
+        }
         assert!(chromium::safe_storage("safari").is_none());
     }
 }

@@ -209,13 +209,16 @@ pub const BROWSERS: [BrowserDefinition; 28] = [
         "Aside",
         ("Aside Safe Storage", "Aside"),
     ),
-    root_profile(chromium(
-        "opera",
-        "Opera",
-        &["com.operasoftware.Opera"],
-        "com.operasoftware.Opera",
-        ("Opera Safe Storage", "Opera"),
-    )),
+    linux(
+        root_profile(chromium(
+            "opera",
+            "Opera",
+            &["com.operasoftware.Opera"],
+            "com.operasoftware.Opera",
+            ("Opera Safe Storage", "Opera"),
+        )),
+        ".config/opera",
+    ),
     root_profile(chromium(
         "operaGX",
         "Opera GX",

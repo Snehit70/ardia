@@ -324,6 +324,63 @@ fn linux_discovery_finds_helium_and_every_channel_in_its_config_folder() {
     assert_eq!(helium.name, "Helium");
 }
 
+#[test]
+fn linux_discovery_finds_opera_in_both_profile_layouts() {
+    for (folder, id) in [("Default", "Default"), ("", ".")] {
+        let home = tempfile::tempdir().unwrap();
+        let places = Places::on(Platform::Linux, home.path());
+        let root = home.path().join(".config/opera");
+        std::fs::create_dir_all(root.join("NativeMessagingHosts")).unwrap();
+        assert!(
+            detect_browsers_at(&places, &|_| false).is_empty(),
+            "a folder another app made is not an Opera profile"
+        );
+        let profile = root.join(folder);
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(root.join("Local State"), "{}").unwrap();
+        for file in ["Bookmarks", "History", "Login Data", "Preferences"] {
+            std::fs::write(profile.join(file), "{}").unwrap();
+        }
+        let found = detect_browsers_at(&places, &|_| false);
+        let opera = found
+            .iter()
+            .find(|b| b.id == "opera")
+            .unwrap_or_else(|| panic!("Opera with its profile in {id}"));
+        let ids: Vec<&str> = opera.profiles.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, [id]);
+        for kind in ["bookmarks", "history", "passwords"] {
+            assert!(
+                opera.kinds.iter().any(|k| k == kind),
+                "{kind} in {:?}",
+                opera.kinds
+            );
+        }
+    }
+}
+
+#[test]
+fn a_browser_without_a_linux_folder_is_a_known_exception() {
+    let missing: Vec<&str> = BROWSERS
+        .iter()
+        .filter(|b| b.linux_path.is_none())
+        .map(|b| b.id)
+        .collect();
+    assert_eq!(
+        missing,
+        [
+            "safari",
+            "edgeCanary",
+            "braveDev",
+            "braveOrigin",
+            "braveOriginBeta",
+            "braveOriginNightly",
+            "aside",
+            "operaGX",
+            "island",
+        ]
+    );
+}
+
 const WINDOWS_DIA_STORE_FOLDER: &str =
     "AppData/Local/Packages/TheBrowserCompany.Dia_ttt1ap7aakyb4/LocalCache/Local/Dia";
 
