@@ -793,7 +793,11 @@ impl AppCoordinator {
             .tab_bindings
             .values()
             .any(|binding| binding.engine_profile() == Some(id));
-        (!has_page && bridge.blocker.unsure.remove(&id)).then_some((regular, id))
+        if has_page || !bridge.blocker.unsure.remove(&id) {
+            return None;
+        }
+        bridge.blocker.holds.release(id);
+        Some((regular, id))
     }
 
     pub(crate) fn load_blocker_into(&self, profile: &ProfileId, id: EngineProfileId) {
