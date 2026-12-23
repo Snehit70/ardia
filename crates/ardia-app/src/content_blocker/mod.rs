@@ -67,6 +67,7 @@ enum ExtensionLookup {
 pub struct BlockerBook {
     extension: ExtensionLookup,
     loaded: HashMap<EngineProfileId, String>,
+    unsure: HashSet<EngineProfileId>,
     pages: HashMap<EngineProfileId, (EngineWindowId, EngineTabId)>,
     locks: HashMap<EngineProfileId, ProfileLock>,
     idle_deadlines: HashMap<EngineProfileId, Instant>,
@@ -107,8 +108,15 @@ impl BlockerBook {
             .is_some_and(|lock| lock.try_lock().is_none())
     }
 
+    pub(crate) fn note_profile_may_close(&mut self, profile: EngineProfileId) {
+        if self.loaded.contains_key(&profile) {
+            self.unsure.insert(profile);
+        }
+    }
+
     pub(crate) fn forget_profile(&mut self, profile: EngineProfileId) {
         self.loaded.remove(&profile);
+        self.unsure.remove(&profile);
         self.pages.remove(&profile);
         self.locks.remove(&profile);
         self.idle_deadlines.remove(&profile);
@@ -353,6 +361,10 @@ impl AppCoordinator {
         if let Some(id) = self.bridge.lock().blocker.loaded.get(&profile) {
             return BlockerLoad::Done(Ok(id.clone()));
         }
+        self.ask_for_blocker(profile)
+    }
+
+    fn ask_for_blocker(&self, profile: EngineProfileId) -> BlockerLoad {
         let Some(path) = self.blocker_extension() else {
             return BlockerLoad::Done(Err("not loaded".into()));
         };
@@ -385,6 +397,7 @@ impl AppCoordinator {
             }
             other => {
                 log::warn!("[blocker] component load failed ({other:?})");
+                self.bridge.lock().blocker.loaded.remove(&profile);
                 Err("not loaded".into())
             }
         }
@@ -479,6 +492,7 @@ impl AppCoordinator {
             book.windows_of(Some(profile), Some(crate::hidden_windows::Purpose::Blocker))
         }) {
             self.close_hidden(window);
+            self.bridge.lock().blocker.note_profile_may_close(profile);
         }
     }
 
@@ -761,8 +775,34 @@ impl AppCoordinator {
         if already {
             return;
         }
+        self.load_blocker_into(profile, id);
+    }
+
+    pub(crate) fn take_unsure_blocker(
+        &self,
+        profile: &ProfileId,
+    ) -> Option<(ProfileId, EngineProfileId)> {
+        let regular = if profile.is_incognito() {
+            profile.incognito_original()
+        } else {
+            profile.clone()
+        };
+        let id = self.engine_profile(&regular)?;
+        let mut bridge = self.bridge.lock();
+        let has_page = bridge
+            .tab_bindings
+            .values()
+            .any(|binding| binding.engine_profile() == Some(id));
+        if has_page || !bridge.blocker.unsure.remove(&id) {
+            return None;
+        }
+        bridge.blocker.holds.release(id);
+        Some((regular, id))
+    }
+
+    pub(crate) fn load_blocker_into(&self, profile: &ProfileId, id: EngineProfileId) {
         self.hold_blocker_navigations(id);
-        match self.blocker_load(id) {
+        match self.ask_for_blocker(id) {
             BlockerLoad::Done(loaded) => {
                 self.content_blocker_extension_loaded(profile, id, loaded);
             }
@@ -1900,6 +1940,95 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    fn world_with_a_blocker() -> (
+        crate::tab_lifecycle::tests::World,
+        ProfileId,
+        EngineProfileId,
+    ) {
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let profile = world.app.store().snapshot().tabs[&world.front]
+            .profile_id
+            .clone();
+        let id = world
+            .app
+            .engine_profile(&profile)
+            .expect("a loaded profile");
+        world
+            .app
+            .set_content_blocker_extension(Some("blocker-fixture".into()));
+        world.app.content_blocker_profile_loaded(&profile, id);
+        assert_eq!(world.engine.component_extensions(id).len(), 1);
+        (world, profile, id)
+    }
+
+    fn close_every_page(world: &crate::tab_lifecycle::tests::World) {
+        use ardia_engine::BrowserEngine;
+        let tabs: Vec<TabId> = world.app.store().snapshot().tabs.keys().cloned().collect();
+        for tab in tabs {
+            if let Some(page) = world.app.engine_tab(&tab) {
+                world.app.unbind_tab(&tab);
+                let _ = world.engine.close_now(page);
+            }
+        }
+        assert!(world.app.bridge.lock().tab_bindings.is_empty());
+    }
+
+    fn open_page(world: &crate::tab_lifecycle::tests::World) {
+        let window = world.app.store().snapshot().window_order[0].clone();
+        world.app.dispatch_quietly(ardia_state::Action::NewTab {
+            window,
+            tab: ardia_state::actions::NewTab {
+                url: Some("https://after.example/".into()),
+                ..Default::default()
+            },
+        });
+        world.pump();
+    }
+
+    #[test]
+    fn a_profile_the_engine_closed_and_reopened_gets_the_blocker_before_its_first_page() {
+        let (world, _, id) = world_with_a_blocker();
+        close_every_page(&world);
+        world.engine.reopen_profile(id);
+        assert!(world.engine.component_extensions(id).is_empty());
+        let before = world.engine.requests().len();
+
+        open_page(&world);
+
+        assert_eq!(world.engine.component_extensions(id).len(), 1);
+        let requests = world.engine.requests();
+        let first = requests.get(before).expect("a page was asked for");
+        assert!(first.held, "{first:?} waits for uBlock Origin");
+    }
+
+    #[test]
+    fn a_private_page_puts_the_blocker_back_into_its_reopened_original_profile() {
+        let (world, profile, id) = world_with_a_blocker();
+        close_every_page(&world);
+        world.engine.reopen_profile(id);
+
+        let window = world.app.store().snapshot().window_order[0].clone();
+        let private = ProfileId::incognito(&window, &profile);
+        assert_eq!(world.app.take_unsure_blocker(&private), Some((profile, id)));
+    }
+
+    #[test]
+    fn a_profile_that_still_has_a_page_is_not_asked_for_the_blocker_again() {
+        let (world, _, id) = world_with_a_blocker();
+        open_page(&world);
+        let front = world.front.clone();
+        world.app.dispatch_quietly(ardia_state::Action::CloseTabs {
+            tabs: vec![front],
+            last_closes_window: false,
+        });
+        world.pump();
+        world.engine.forget_component_extensions(id);
+
+        open_page(&world);
+
+        assert!(world.engine.component_extensions(id).is_empty());
     }
 
     #[test]

@@ -757,6 +757,28 @@ impl MockBrowserEngine {
         Ok(Some(id))
     }
 
+    pub fn component_extensions(&self, profile: EngineProfileId) -> Vec<String> {
+        self.state
+            .lock()
+            .profiles
+            .get(&profile)
+            .map(|entry| entry.extensions.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn forget_component_extensions(&self, profile: EngineProfileId) {
+        if let Some(entry) = self.state.lock().profiles.get_mut(&profile) {
+            entry.extensions.clear();
+        }
+    }
+
+    pub fn reopen_profile(&self, profile: EngineProfileId) {
+        self.forget_component_extensions(profile);
+        self.state
+            .lock()
+            .note_hold(profile, &ProfileCommand::Release);
+    }
+
     pub fn defer_component_loads(&self, deferred: bool) {
         self.state.lock().defer_component_loads = deferred;
     }
