@@ -397,7 +397,9 @@ impl AppCoordinator {
             }
             other => {
                 log::warn!("[blocker] component load failed ({other:?})");
-                self.bridge.lock().blocker.loaded.remove(&profile);
+                let mut bridge = self.bridge.lock();
+                bridge.blocker.loaded.remove(&profile);
+                bridge.blocker.unsure.insert(profile);
                 Err("not loaded".into())
             }
         }
@@ -1995,6 +1997,26 @@ mod tests {
         assert!(world.engine.component_extensions(id).is_empty());
         let before = world.engine.requests().len();
 
+        open_page(&world);
+
+        assert_eq!(world.engine.component_extensions(id).len(), 1);
+        let requests = world.engine.requests();
+        let first = requests.get(before).expect("a page was asked for");
+        assert!(first.held, "{first:?} waits for uBlock Origin");
+    }
+
+    #[test]
+    fn a_blocker_that_failed_to_load_after_a_reopen_is_asked_for_again() {
+        let (world, _, id) = world_with_a_blocker();
+        close_every_page(&world);
+        world.engine.reopen_profile(id);
+        world.engine.fail_component_loads(true);
+        open_page(&world);
+        assert!(world.engine.component_extensions(id).is_empty());
+
+        world.engine.fail_component_loads(false);
+        close_every_page(&world);
+        let before = world.engine.requests().len();
         open_page(&world);
 
         assert_eq!(world.engine.component_extensions(id).len(), 1);

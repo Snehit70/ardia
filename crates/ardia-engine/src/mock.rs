@@ -159,6 +159,7 @@ struct MockState {
     defer_tab_opens: bool,
     opening_tabs: HashMap<EngineTabId, (i32, Vec<EngineEvent>)>,
     defer_component_loads: bool,
+    fails_component_loads: bool,
     component_loads: Vec<HeldComponentLoad>,
     navigations: navigation::MockNavigations,
     offers: HashMap<String, (TabOffer, EngineProfileId)>,
@@ -740,7 +741,7 @@ impl MockBrowserEngine {
     ) -> EngineResult<Option<String>> {
         let mut state = self.state.lock();
         state.profile(profile)?;
-        if path.is_empty() {
+        if path.is_empty() || state.fails_component_loads {
             return Ok(None);
         }
         let id: String = path.bytes().fold(String::from("mock"), |mut id, b| {
@@ -777,6 +778,10 @@ impl MockBrowserEngine {
         self.state
             .lock()
             .note_hold(profile, &ProfileCommand::Release);
+    }
+
+    pub fn fail_component_loads(&self, failing: bool) {
+        self.state.lock().fails_component_loads = failing;
     }
 
     pub fn defer_component_loads(&self, deferred: bool) {
