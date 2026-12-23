@@ -2224,6 +2224,14 @@ impl AppCoordinator {
         }
         let listed = state.tab(tab.as_str())?;
         let profile = self.resolve_profile(&listed.profile_id)?;
+        if let Some((regular, id)) = self.take_unsure_blocker(&listed.profile_id) {
+            if engine_profile_gone(engine.as_ref(), id) {
+                self.recover_stale_engine_profile(id, &regular);
+                let _ = self.resolve_profile(&regular);
+                return None;
+            }
+            self.load_blocker_into(&regular, id);
+        }
         let restore = listed
             .page
             .pending_restore()
@@ -2609,6 +2617,11 @@ impl AppCoordinator {
         let profile = known_profile
             .or_else(|| native.as_ref().and_then(|info| info.profile))
             .or_else(|| self.bridge.lock().profiles.engine_of(&listed?.profile_id));
+        if let Some((regular, id)) =
+            listed.and_then(|listed| self.take_unsure_blocker(&listed.profile_id))
+        {
+            self.load_blocker_into(&regular, id);
+        }
         let (replaced, woke) = {
             let mut bridge = self.bridge.lock();
             let prev = bridge.tabs.by_left(tab).copied();
@@ -2764,7 +2777,13 @@ impl AppCoordinator {
             let mut bridge = self.bridge.lock();
             let engine_tab = bridge.tabs.remove_left(tab);
             bridge.chromium_groups.sessions.remove_left(tab);
-            bridge.tab_bindings.remove(tab);
+            if let Some(profile) = bridge
+                .tab_bindings
+                .remove(tab)
+                .and_then(|binding| binding.engine_profile())
+            {
+                bridge.blocker.note_profile_may_close(profile);
+            }
             if let Some(runtime) = bridge.tab_runtime.get_mut(tab) {
                 runtime.engine = Default::default();
             }

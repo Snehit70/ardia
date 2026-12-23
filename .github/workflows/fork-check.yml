@@ -1,0 +1,82 @@
+name: Fork check
+on:
+  push:
+    branches: ["ci/app-lib"]
+permissions:
+  contents: read
+concurrency:
+  group: fork-ci-app-lib
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+jobs:
+  check:
+    name: ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { job: app-lib, cache: app-lib, save: true }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: fork-${{ matrix.cache }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            fork-${{ matrix.cache }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            fork-${{ matrix.cache }}-
+      - name: Linux dev packages
+        run: scripts/ci/gpui-linux-dev-packages.sh --runtime "$RUNNER_TEMP/gpui-apt"
+      - name: Toolchain
+        run: |
+          scripts/ci/rustup.sh
+          export PATH="$HOME/.cargo/bin:$PATH"
+          scripts/ci/rustup.sh toolchain install
+          scripts/ci/rustup.sh component add clippy rustfmt
+          printf '[profile.test.package.%s]\nopt-level = %s\n' gpui 1 ardia-state 2 >> "$HOME/.cargo/config.toml"
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+          rustc -vV; nproc; free -g; df -h .
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: App library with and without the fix
+        run: |
+          mkdir -p "$RUNNER_TEMP/out/fixed" "$RUNNER_TEMP/out/stock"
+          export ARDIA_RELEASE_VERSION=0.2.53-nightly.8
+          cp "$(scripts/linux/build-gpui.sh app-lib --native --profile ci-package)" "$RUNNER_TEMP/out/fixed/libardia_app.so"
+          git apply -R .ci/fix.patch
+          cp "$(scripts/linux/build-gpui.sh app-lib --native --profile ci-package)" "$RUNNER_TEMP/out/stock/libardia_app.so"
+          ls -la "$RUNNER_TEMP"/out/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: app-lib
+          path: ${{ runner.temp }}/out
+          retention-days: 3
+      - name: Trim the cache
+        if: ${{ !cancelled() && matrix.save }}
+        run: rm -rf target/debug/incremental; du -sh target
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !cancelled() && matrix.save }}
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: fork-${{ matrix.cache }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.run_id }}
