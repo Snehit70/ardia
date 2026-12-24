@@ -1,7 +1,5 @@
 use crate::system_setup::{PlatformSystem, SystemCalls, confirmed_default};
 
-pub const SETTINGS_CAN_CHANGE_SYSTEM: bool = true;
-
 pub fn app_version() -> Option<String> {
     None
 }
@@ -38,7 +36,10 @@ fn settings_is_offered_the_default_browser_and_login_item_on_linux_and_windows()
     let probed = reprobe_login_item();
     assert!(default_browser_probed());
     assert!(login_item_probed());
-    assert_eq!(cached_default_browser(|| {}), Some(is_default));
+    assert_eq!(
+        cached_default_browser(|| {}),
+        settings_can_change_system().then_some(is_default)
+    );
     if login_item_supported() {
         assert_eq!(cached_login_item(|| {}), Some(probed));
     } else {
