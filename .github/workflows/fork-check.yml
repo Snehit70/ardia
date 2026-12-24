@@ -1,0 +1,119 @@
+name: Fork check
+on:
+  push:
+    branches: ["ci/check"]
+permissions:
+  contents: read
+concurrency:
+  group: fork-ci-check
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+jobs:
+  check:
+    name: ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { job: lint, cache: lint }
+          - { job: new-tests-with, cache: test }
+          - { job: new-tests-without, cache: test }
+          - { job: lib-a, cache: test }
+          - { job: lib-b, cache: test }
+          - { job: integration, cache: test }
+          - { job: pictures-with, cache: test }
+          - { job: pictures-without, cache: test }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: fork-${{ matrix.cache }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            fork-${{ matrix.cache }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            fork-${{ matrix.cache }}-
+      - name: Linux dev packages
+        run: scripts/ci/gpui-linux-dev-packages.sh --runtime "$RUNNER_TEMP/gpui-apt"
+      - name: Toolchain
+        run: |
+          scripts/ci/rustup.sh
+          export PATH="$HOME/.cargo/bin:$PATH"
+          scripts/ci/rustup.sh toolchain install
+          scripts/ci/rustup.sh component add clippy rustfmt
+          printf '[profile.test.package.%s]\nopt-level = %s\n' gpui 1 ardia-state 2 >> "$HOME/.cargo/config.toml"
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+          rustc -vV; nproc; free -g; df -h .
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: Format, lint and clippy
+        if: matrix.job == 'lint'
+        run: |
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/ast-grep" @ast-grep/cli@0.51.3
+          export PATH="$RUNNER_TEMP/ast-grep/node_modules/.bin:$PATH"
+          scripts/gpui-checks.sh --crates ardia-ui fmt lint clippy
+      - name: New tests with the fix
+        if: matrix.job == 'new-tests-with'
+        run: cargo test --locked -p ardia-ui --lib -- closed_tab_page_focus
+      - name: New tests without the fix must fail
+        if: matrix.job == 'new-tests-without'
+        run: |
+          sed -i '/self.host.opened_new_tab_home(&tab, home);/,/Some(tab)/s/if !self.chrome_free_for_page(window, cx)/if false/' crates/ardia-ui/src/window/browser_window/new_tab_home.rs
+          git diff | tee "$RUNNER_TEMP/diff.txt"; test -s "$RUNNER_TEMP/diff.txt"
+          cargo test --locked -p ardia-ui --lib --no-run
+          set +e
+          cargo test --locked -p ardia-ui --lib -- closed_tab_page_focus 2>&1 | tee "$RUNNER_TEMP/without.txt"
+          grep -qE 'test result: FAILED. [0-9]+ passed; 2 failed' "$RUNNER_TEMP/without.txt"
+      - name: Repository rule tests
+        if: ${{ !cancelled() && matrix.job == 'lint' }}
+        run: |
+          export PATH="$RUNNER_TEMP/ast-grep/node_modules/.bin:$PATH"
+          node scripts/gpui-invariants.test.mjs
+          node apps/browser/src/conventions.test.mjs
+      - name: Unit tests in tests modules
+        if: matrix.job == 'lib-a'
+        run: |
+          export FONTCONFIG_FILE="$PWD/third_party/gpui/gpui_linux/src/linux/test-fonts.conf"
+          cargo test --locked --no-fail-fast -p ardia-ui --lib -- tests::
+      - name: Every other unit test
+        if: matrix.job == 'lib-b'
+        run: |
+          export FONTCONFIG_FILE="$PWD/third_party/gpui/gpui_linux/src/linux/test-fonts.conf"
+          cargo test --locked --no-fail-fast -p ardia-ui --lib -- --skip tests::
+      - name: Integration tests
+        if: matrix.job == 'integration'
+        run: |
+          export FONTCONFIG_FILE="$PWD/third_party/gpui/gpui_linux/src/linux/test-fonts.conf"
+          cargo test --locked --no-fail-fast -p ardia-ui --bins --test integration --test scale
+          cargo test --locked --no-fail-fast -p ardia-ui --doc
+      - name: Reference pictures
+        if: startsWith(matrix.job, 'pictures')
+        run: |
+          if [ "${{ matrix.job }}" = pictures-without ]; then
+            sed -i '/self.host.opened_new_tab_home(&tab, home);/,/Some(tab)/s/if !self.chrome_free_for_page(window, cx)/if false/' crates/ardia-ui/src/window/browser_window/new_tab_home.rs
+            git diff | tee "$RUNNER_TEMP/diff.txt"; test -s "$RUNNER_TEMP/diff.txt"
+          fi
+          export ARDIA_GOLDENS=check ARDIA_GOLDENS_OUT="$RUNNER_TEMP/ui-goldens" FONTCONFIG_FILE="$PWD/third_party/gpui/gpui_linux/src/linux/test-fonts.conf"
+          cargo test --locked -p ardia-ui --test shots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() && startsWith(matrix.job, 'pictures') }}
+        with:
+          name: ${{ matrix.job }}
+          path: ${{ runner.temp }}/ui-goldens
+          retention-days: 3
