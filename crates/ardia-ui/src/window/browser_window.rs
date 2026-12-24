@@ -68,6 +68,7 @@ mod frame_lists;
 mod hot_reload;
 mod key_follow;
 mod menu_focus;
+mod new_tab_home;
 mod overlay_catcher;
 mod overlay_claims;
 mod owed_page_focus;
@@ -3362,49 +3363,6 @@ impl BrowserWindowView {
 
     pub fn focused_viewport(&self) -> Option<TabId> {
         self.focused_viewport_tab().map(|tab| tab.id.clone())
-    }
-
-    pub(crate) fn open_new_tab_home(
-        &self,
-        home: &ardia_state::new_tab_extensions::NewTabChoice,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<TabId> {
-        let active = || {
-            self.host
-                .store()
-                .snapshot()
-                .active_tab(self.window_id.as_str())
-                .map(|t| t.id.clone())
-        };
-        let before = active();
-        self.host.dispatch(Action::NewTab {
-            window: self.window_id.clone(),
-            tab: NewTab {
-                url: home.url.clone(),
-                ..NewTab::default()
-            },
-        });
-        let tab = active().filter(|id| Some(id) != before.as_ref())?;
-        self.host.opened_new_tab_home(&tab, home);
-        if !self.chrome_free_for_page(window, cx) {
-            window.focus(&self.focus, cx);
-        }
-        Some(tab)
-    }
-
-    fn new_tab_in_group(&mut self, group: GroupId, window: &mut Window, cx: &mut Context<Self>) {
-        let home = self.host.new_tab_home(&self.window_id);
-        if let Some(tab) = self.open_new_tab_home(&home, window, cx) {
-            self.host.dispatch(Action::AddToGroup {
-                group,
-                tabs: vec![tab.clone()],
-            });
-            if home.waits {
-                self.host.settle_new_tab_home(&self.window_id, &tab);
-            }
-        }
-        self.on_store(Topics::ALL, window, cx);
     }
 
     fn note_extension_page_focus(
