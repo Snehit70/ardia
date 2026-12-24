@@ -1,0 +1,61 @@
+name: Android Peek check
+on:
+  push:
+    branches: [ci/android-peek]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - side: before
+            ref: b13bc213bdc87771132711e56ccd5639f30f1d4e
+            tasks: ":app:assembleDebug"
+          - side: after
+            ref: 5e11f9731fcf248bae8dd5391e03ac461db051bc
+            tasks: ":app:assembleDebug :app:testDebugUnitTest :design:testDebugUnitTest :ardia-mobile:testDebugUnitTest"
+          - side: engine
+            ref: 5e11f9731fcf248bae8dd5391e03ac461db051bc
+            tasks: ":engine:testDebugUnitTest"
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      ARDIA_MOBILE_PROFILE: mobile-ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Android SDK
+        run: |
+          ndk="$(sed -n 's/^ndkVersion=//p' packages/mobile-core/android/core.properties)"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.0" "build-tools;37.0.0" "ndk;$ndk" >/dev/null
+      - name: Rust core
+        if: matrix.side != 'engine'
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+          scripts/mobile/build-android-core.sh --abi arm64-v8a --host --profile mobile-ci
+      - name: Build and test
+        working-directory: apps/android
+        env:
+          ARDIA_MOBILE_PREBUILT: "1"
+        run: ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true --no-daemon --parallel "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1024m" -PardiaBuildRoot="$RUNNER_TEMP/android" ${{ matrix.tasks }} --continue
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: peek-${{ matrix.side }}
+          path: |
+            ${{ runner.temp }}/android/**/*.apk
+            ${{ runner.temp }}/android/*/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: ignore
+          retention-days: 7
