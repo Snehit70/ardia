@@ -1,9 +1,13 @@
 package com.ardia.android.browse
 
 import com.ardia.browser.Page
+import com.ardia.browser.PageEvent
 import com.ardia.browser.PressTarget
 
-class Peek(val id: String, val sourceTabId: String, val isPrivate: Boolean, val url: String, val page: Page)
+class Peek(val id: String, val sourceTabId: String, val isPrivate: Boolean, val url: String, val page: Page) {
+    var visited: PageEvent.Visited? = null
+    val isHandedOver: Boolean get() = page.id != id
+}
 
 data class PeekPromotion(val url: String, val title: String?, val isPrivate: Boolean, val after: String)
 
