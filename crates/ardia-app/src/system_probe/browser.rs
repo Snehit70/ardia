@@ -40,6 +40,12 @@ fn settings_is_offered_the_default_browser_and_login_item_on_linux_and_windows()
         cached_default_browser(|| {}),
         settings_can_change_system().then_some(is_default)
     );
+    let (heard, answers) = std::sync::mpsc::channel();
+    prewarm_default_browser_then(move |answer| heard.send(answer).unwrap());
+    assert_eq!(
+        answers.recv().ok(),
+        settings_can_change_system().then_some(is_default)
+    );
     if login_item_supported() {
         assert_eq!(cached_login_item(|| {}), Some(probed));
     } else {

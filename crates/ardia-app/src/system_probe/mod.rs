@@ -257,6 +257,9 @@ pub fn cached_default_browser(on_change: impl FnOnce() + Send + 'static) -> Opti
 }
 
 pub fn prewarm_default_browser_then(on_ready: impl FnOnce(bool) + Send + 'static) {
+    if !settings_can_change_system() {
+        return;
+    }
     DEFAULT_BROWSER.prewarm_with(is_default_browser, on_ready);
 }
 
