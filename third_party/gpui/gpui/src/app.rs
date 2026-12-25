@@ -2393,6 +2393,17 @@ impl App {
         }
     }
 
+    #[allow(missing_docs)]
+    pub fn write_concealed_to_clipboard(&self, text: String) -> bool {
+        match &self.private_clipboard {
+            Some(private) => {
+                private.clipboard.write(ClipboardItem::new_string(text));
+                true
+            }
+            None => self.platform.write_concealed_to_clipboard(text),
+        }
+    }
+
     /// Reads data from the primary selection buffer.
     /// Only available on Linux.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -4652,6 +4663,21 @@ mod test {
         let read = cx.update(|cx| cx.read_from_clipboard_async());
         assert_eq!(
             cx.foreground_executor().block_test(read).ok().flatten(),
+            Some(item("private"))
+        );
+        assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
+    }
+
+    #[gpui::test]
+    fn an_isolated_clipboard_keeps_a_concealed_copy_from_the_platform(cx: &mut TestAppContext) {
+        let item = |text: &str| ClipboardItem::new_string(text.into());
+        assert!(cx.update(|cx| cx.write_concealed_to_clipboard("shared".into())));
+        assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
+
+        cx.update(|cx| cx.isolate_clipboard());
+        assert!(cx.update(|cx| cx.write_concealed_to_clipboard("private".into())));
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard()),
             Some(item("private"))
         );
         assert_eq!(cx.read_from_clipboard(), Some(item("shared")));

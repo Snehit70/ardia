@@ -182,6 +182,10 @@ impl DisplayConnection {
         dispatch!(self, connection => connection.write_to_clipboard(item), headless => ())
     }
 
+    pub(crate) fn write_concealed_to_clipboard(&self, text: String) -> bool {
+        dispatch!(self, connection => connection.write_concealed_to_clipboard(text), headless => false)
+    }
+
     pub(crate) fn read_from_primary(&self) -> Option<ClipboardItem> {
         dispatch!(self, connection => connection.read_from_primary(), headless => None)
     }

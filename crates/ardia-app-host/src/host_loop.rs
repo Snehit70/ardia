@@ -54,6 +54,7 @@ impl Registry {
 thread_local! {
     static REGISTRY: RefCell<Registry> = RefCell::new(Registry::default());
     static DISPLAY_DISPATCH: RefCell<Option<Box<dyn FnMut()>>> = RefCell::new(None);
+    static CLIPBOARD_REFUSED: Cell<bool> = const { Cell::new(false) };
     static NOTICE_WATCH_DUE: Cell<bool> = const { Cell::new(false) };
     static NOTICE_TABLE: RefCell<Weak<TableLoop>> = const { RefCell::new(Weak::new()) };
 }
@@ -94,6 +95,10 @@ unsafe extern "C" fn native_notice(_context: *mut c_void, json: *const c_char) {
 
 pub(crate) fn clipboard_write_args(text: &str) -> String {
     json!({ "op": "writeClipboardText", "text": text }).to_string()
+}
+
+fn concealed_clipboard_write_args(text: &str) -> String {
+    json!({ "op": "writeConcealedClipboardText", "text": text }).to_string()
 }
 
 pub(crate) fn place_args(view: u64, placement: &NativeViewFrame, seq: u64) -> String {
@@ -189,6 +194,7 @@ unsafe extern "C" fn clipboard_written(_context: *mut c_void, json: *const c_cha
     }
     let json = unsafe { CStr::from_ptr(json) }.to_string_lossy();
     if let Some(error) = clipboard_write_refusal(&json) {
+        CLIPBOARD_REFUSED.set(true);
         log::warn!("the engine did not put the app's copy on the clipboard: {error}");
     }
 }
@@ -590,6 +596,20 @@ impl HostLoop for TableLoop {
         );
     }
 
+    fn write_concealed_clipboard_text(&self, text: String) -> bool {
+        if self.wayland_display.is_none() || self.host_call.is_none() || self.stopped.get() {
+            return false;
+        }
+        CLIPBOARD_REFUSED.set(false);
+        self.call_host(
+            "engine.op",
+            &concealed_clipboard_write_args(&text),
+            0,
+            clipboard_written,
+        );
+        !CLIPBOARD_REFUSED.get()
+    }
+
     fn window_closing(&self, window: u64) {
         let Some(detach_window) = self.detach_window else {
             return;
@@ -763,6 +783,49 @@ mod tests {
         deliver_notice();
     }
 
+    thread_local! {
+        static CLIPBOARD_OPS: RefCell<Vec<Value>> = RefCell::default();
+        static CLIPBOARD_REPLY: Cell<Option<&'static CStr>> = const { Cell::new(None) };
+    }
+
+    unsafe extern "C" fn clipboard_call(
+        verb: *const c_char,
+        args: *const c_char,
+        _window: u64,
+        reply: unsafe extern "C" fn(*mut c_void, *const c_char),
+        _context: *mut c_void,
+    ) {
+        assert_eq!(unsafe { CStr::from_ptr(verb) }, c"engine.op");
+        let args = unsafe { CStr::from_ptr(args) }.to_str().unwrap();
+        CLIPBOARD_OPS.with_borrow_mut(|ops| ops.push(serde_json::from_str(args).unwrap()));
+        if let Some(json) = CLIPBOARD_REPLY.get() {
+            unsafe { reply(std::ptr::null_mut(), json.as_ptr()) };
+        }
+    }
+
+    #[test]
+    fn a_concealed_copy_asks_only_for_a_marked_write_and_reports_an_engine_that_refuses_it() {
+        let table = fake_table_calling(clipboard_call);
+        for (reply, copied) in [
+            (Some(c"{\"error\":\"unsupported\"}"), false),
+            (None, true),
+            (Some(c"{\"ok\":true}"), true),
+        ] {
+            CLIPBOARD_REPLY.set(reply);
+            assert_eq!(
+                table.write_concealed_clipboard_text("a \"b\"".into()),
+                copied
+            );
+            assert_eq!(
+                CLIPBOARD_OPS.take(),
+                [json!({ "op": "writeConcealedClipboardText", "text": "a \"b\"" })]
+            );
+        }
+        table.stopped.set(true);
+        assert!(!table.write_concealed_clipboard_text("words".into()));
+        assert!(CLIPBOARD_OPS.take().is_empty());
+    }
+
     unsafe extern "C" fn engine_post(
         _delay: u64,
         task: unsafe extern "C" fn(*mut c_void),
@@ -801,6 +864,10 @@ mod tests {
     ];
 
     fn fake_table() -> Rc<TableLoop> {
+        fake_table_calling(engine_call)
+    }
+
+    fn fake_table_calling(host_call: HostCallFn) -> Rc<TableLoop> {
         ENGINE.take();
         native_notices::stop_listening();
         NOTICE_WATCH_DUE.set(false);
@@ -811,7 +878,7 @@ mod tests {
             unwatch_fd: no_unwatch,
             wayland_display: Some(unsafe { HostWaylandDisplay::new(NonNull::dangling()) }),
             set_display_dispatch: None,
-            host_call: Some(engine_call),
+            host_call: Some(host_call),
             detach_window: None,
             stopped: Cell::new(false),
             this: RefCell::new(Weak::new()),
