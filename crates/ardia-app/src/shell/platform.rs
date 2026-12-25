@@ -54,9 +54,12 @@ impl PlatformEffect {
             Self::ApplyAppIcon => shell.apply_app_icon(cx),
             Self::UpdateNotice(notice, carried) => shell.show_update_notice(notice, carried, cx),
             Self::CopyConcealed(ConcealedCopy { text, copied }) => {
-                let hidden = shell.coordinator.hidden_instance();
-                let _ =
-                    copied.try_send(!hidden && cx.write_concealed_to_clipboard(text.to_string()));
+                if !shell.coordinator.hidden_instance() {
+                    let answer = move |succeeded| {
+                        let _ = copied.try_send(succeeded);
+                    };
+                    cx.write_concealed_to_clipboard(text.to_string(), Box::new(answer));
+                }
             }
         }
     }

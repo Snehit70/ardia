@@ -1583,8 +1583,10 @@ impl Platform for LinuxPlatform {
         self.connection.borrow().write_to_clipboard(item)
     }
 
-    fn write_concealed_to_clipboard(&self, text: String) -> bool {
-        self.connection.borrow().write_concealed_to_clipboard(text)
+    fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+        self.connection
+            .borrow()
+            .write_concealed_to_clipboard(text, copied)
     }
 
     fn read_from_primary(&self) -> Option<ClipboardItem> {

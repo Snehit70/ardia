@@ -2005,13 +2005,6 @@ fn write_clipboard_through_host(
     true
 }
 
-fn write_concealed_through_host(
-    host: Option<Rc<dyn crate::linux::HostLoop>>,
-    text: &str,
-) -> Option<bool> {
-    Some(host?.write_concealed_clipboard_text(text.to_owned()))
-}
-
 impl WaylandConnection {
     /// Connects to the Wayland compositor `environment` names, or through `inherited_socket` when
     /// given, and registers its event sources on `handle`.
@@ -2644,10 +2637,12 @@ impl WaylandConnection {
         self.take_clipboard(item, false);
     }
 
-    pub(crate) fn write_concealed_to_clipboard(&self, text: String) -> bool {
+    pub(crate) fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
         let host = self.0.borrow().host.as_ref().map(|host| host.host.clone());
-        write_concealed_through_host(host, &text)
-            .unwrap_or_else(|| self.take_clipboard(gpui::ClipboardItem::new_string(text), true))
+        match host {
+            Some(host) => host.write_concealed_clipboard_text(text, copied),
+            None => copied(self.take_clipboard(gpui::ClipboardItem::new_string(text), true)),
+        }
     }
 
     fn take_clipboard(&self, item: gpui::ClipboardItem, concealed: bool) -> bool {
@@ -4806,8 +4801,6 @@ mod tests {
     #[derive(Default)]
     struct ClipboardHost {
         written: RefCell<Vec<String>>,
-        concealed: RefCell<Vec<String>>,
-        refuses: bool,
     }
 
     impl crate::linux::HostLoop for ClipboardHost {
@@ -4828,28 +4821,6 @@ mod tests {
 
         fn write_clipboard_text(&self, text: String) {
             self.written.borrow_mut().push(text);
-        }
-
-        fn write_concealed_clipboard_text(&self, text: String) -> bool {
-            self.concealed.borrow_mut().push(text);
-            !self.refuses
-        }
-    }
-
-    #[test]
-    fn a_concealed_copy_goes_through_the_host_marked_or_not_at_all() {
-        assert_eq!(write_concealed_through_host(None, "words"), None);
-        for refuses in [false, true] {
-            let host = Rc::new(ClipboardHost {
-                refuses,
-                ..ClipboardHost::default()
-            });
-            assert_eq!(
-                write_concealed_through_host(Some(host.clone()), "words"),
-                Some(!refuses)
-            );
-            assert_eq!(*host.concealed.borrow(), ["words"]);
-            assert!(host.written.borrow().is_empty());
         }
     }
 

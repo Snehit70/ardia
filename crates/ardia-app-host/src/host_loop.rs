@@ -42,7 +42,10 @@ struct Registry {
     tasks: HashMap<u64, Task>,
     watches: HashMap<u64, Watch>,
     tab_drag: Option<TabDrag>,
+    copies: HashMap<u64, Copied>,
 }
+
+type Copied = Box<dyn FnOnce(bool)>;
 
 impl Registry {
     fn mint(&mut self) -> u64 {
@@ -54,7 +57,6 @@ impl Registry {
 thread_local! {
     static REGISTRY: RefCell<Registry> = RefCell::new(Registry::default());
     static DISPLAY_DISPATCH: RefCell<Option<Box<dyn FnMut()>>> = RefCell::new(None);
-    static CLIPBOARD_REFUSED: Cell<bool> = const { Cell::new(false) };
     static NOTICE_WATCH_DUE: Cell<bool> = const { Cell::new(false) };
     static NOTICE_TABLE: RefCell<Weak<TableLoop>> = const { RefCell::new(Weak::new()) };
 }
@@ -194,8 +196,26 @@ unsafe extern "C" fn clipboard_written(_context: *mut c_void, json: *const c_cha
     }
     let json = unsafe { CStr::from_ptr(json) }.to_string_lossy();
     if let Some(error) = clipboard_write_refusal(&json) {
-        CLIPBOARD_REFUSED.set(true);
         log::warn!("the engine did not put the app's copy on the clipboard: {error}");
+    }
+}
+
+fn clipboard_write_succeeded(json: &str) -> bool {
+    serde_json::from_str::<Value>(json).is_ok_and(|reply| reply["ok"] == true)
+}
+
+unsafe extern "C" fn concealed_copy_answered(context: *mut c_void, json: *const c_char) {
+    let id = id_of(context);
+    let Some(copied) = REGISTRY.with_borrow_mut(|registry| registry.copies.remove(&id)) else {
+        return;
+    };
+    let succeeded = !json.is_null()
+        && clipboard_write_succeeded(&unsafe { CStr::from_ptr(json) }.to_string_lossy());
+    if !succeeded {
+        log::warn!("the engine did not put the app's concealed copy on the clipboard");
+    }
+    if catch_unwind(AssertUnwindSafe(|| copied(succeeded))).is_err() {
+        log::error!("a GPUI clipboard answer panicked on the engine's loop");
     }
 }
 
@@ -339,6 +359,17 @@ impl TableLoop {
         window: u64,
         reply: unsafe extern "C" fn(*mut c_void, *const c_char),
     ) {
+        self.call_host_for(0, verb, args, window, reply);
+    }
+
+    fn call_host_for(
+        &self,
+        id: u64,
+        verb: &str,
+        args: &str,
+        window: u64,
+        reply: unsafe extern "C" fn(*mut c_void, *const c_char),
+    ) {
         let Some(host_call) = self.host_call else {
             return;
         };
@@ -348,15 +379,7 @@ impl TableLoop {
         let (Ok(verb), Ok(args)) = (CString::new(verb), CString::new(args)) else {
             return;
         };
-        unsafe {
-            host_call(
-                verb.as_ptr(),
-                args.as_ptr(),
-                window,
-                reply,
-                std::ptr::null_mut(),
-            )
-        };
+        unsafe { host_call(verb.as_ptr(), args.as_ptr(), window, reply, context(id)) };
     }
 
     fn watch_for_due_notices(&self) {
@@ -389,6 +412,7 @@ impl TableLoop {
         native_notices::stop_listening();
         NOTICE_TABLE.take();
         REGISTRY.with_borrow_mut(|registry| registry.tab_drag.take());
+        drop(REGISTRY.with_borrow_mut(|registry| std::mem::take(&mut registry.copies)));
         let (watches, tasks) = REGISTRY.with_borrow_mut(|registry| {
             (
                 std::mem::take(&mut registry.watches),
@@ -596,18 +620,22 @@ impl HostLoop for TableLoop {
         );
     }
 
-    fn write_concealed_clipboard_text(&self, text: String) -> bool {
+    fn write_concealed_clipboard_text(&self, text: String, copied: Copied) {
         if self.wayland_display.is_none() || self.host_call.is_none() || self.stopped.get() {
-            return false;
+            return copied(false);
         }
-        CLIPBOARD_REFUSED.set(false);
-        self.call_host(
+        let id = REGISTRY.with_borrow_mut(|registry| {
+            let id = registry.mint();
+            registry.copies.insert(id, copied);
+            id
+        });
+        self.call_host_for(
+            id,
             "engine.op",
             &concealed_clipboard_write_args(&text),
             0,
-            clipboard_written,
+            concealed_copy_answered,
         );
-        !CLIPBOARD_REFUSED.get()
     }
 
     fn window_closing(&self, window: u64) {
@@ -785,7 +813,8 @@ mod tests {
 
     thread_local! {
         static CLIPBOARD_OPS: RefCell<Vec<Value>> = RefCell::default();
-        static CLIPBOARD_REPLY: Cell<Option<&'static CStr>> = const { Cell::new(None) };
+        static CLIPBOARD_REPLIES: RefCell<Vec<(unsafe extern "C" fn(*mut c_void, *const c_char), *mut c_void)>> =
+            RefCell::default();
     }
 
     unsafe extern "C" fn clipboard_call(
@@ -793,36 +822,54 @@ mod tests {
         args: *const c_char,
         _window: u64,
         reply: unsafe extern "C" fn(*mut c_void, *const c_char),
-        _context: *mut c_void,
+        context: *mut c_void,
     ) {
         assert_eq!(unsafe { CStr::from_ptr(verb) }, c"engine.op");
         let args = unsafe { CStr::from_ptr(args) }.to_str().unwrap();
         CLIPBOARD_OPS.with_borrow_mut(|ops| ops.push(serde_json::from_str(args).unwrap()));
-        if let Some(json) = CLIPBOARD_REPLY.get() {
-            unsafe { reply(std::ptr::null_mut(), json.as_ptr()) };
-        }
+        CLIPBOARD_REPLIES.with_borrow_mut(|replies| replies.push((reply, context)));
+    }
+
+    fn conceal(table: &TableLoop) -> Rc<Cell<Option<bool>>> {
+        let answer = Rc::new(Cell::new(None));
+        let copied = answer.clone();
+        table.write_concealed_clipboard_text(
+            "a \"b\"".into(),
+            Box::new(move |succeeded| copied.set(Some(succeeded))),
+        );
+        answer
     }
 
     #[test]
-    fn a_concealed_copy_asks_only_for_a_marked_write_and_reports_an_engine_that_refuses_it() {
+    fn a_concealed_copy_asks_for_a_marked_write_and_is_copied_only_once_the_engine_says_so() {
         let table = fake_table_calling(clipboard_call);
-        for (reply, copied) in [
-            (Some(c"{\"error\":\"unsupported\"}"), false),
-            (None, true),
-            (Some(c"{\"ok\":true}"), true),
+        for (json, copied) in [
+            (c"{\"ok\":true}", true),
+            (c"{\"error\":\"no clipboard\"}", false),
+            (c"garbage", false),
         ] {
-            CLIPBOARD_REPLY.set(reply);
-            assert_eq!(
-                table.write_concealed_clipboard_text("a \"b\"".into()),
-                copied
-            );
+            let answer = conceal(&table);
+            assert_eq!(answer.get(), None);
             assert_eq!(
                 CLIPBOARD_OPS.take(),
                 [json!({ "op": "writeConcealedClipboardText", "text": "a \"b\"" })]
             );
+            let (reply, context) = CLIPBOARD_REPLIES.take().pop().unwrap();
+            unsafe { reply(context, json.as_ptr()) };
+            assert_eq!(answer.get(), Some(copied));
+            unsafe { reply(context, json.as_ptr()) };
         }
+        let (first, second) = (conceal(&table), conceal(&table));
+        let mut replies = CLIPBOARD_REPLIES.take();
+        let (reply, context) = replies.pop().unwrap();
+        unsafe { reply(context, c"{\"ok\":true}".as_ptr()) };
+        assert_eq!((first.get(), second.get()), (None, Some(true)));
+        let (reply, context) = replies.pop().unwrap();
+        unsafe { reply(context, std::ptr::null()) };
+        assert_eq!(first.get(), Some(false));
+        CLIPBOARD_OPS.take();
         table.stopped.set(true);
-        assert!(!table.write_concealed_clipboard_text("words".into()));
+        assert_eq!(conceal(&table).get(), Some(false));
         assert!(CLIPBOARD_OPS.take().is_empty());
     }
 

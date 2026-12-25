@@ -809,9 +809,9 @@ impl Platform for TestPlatform {
         *self.current_clipboard_item.lock() = Some(item);
     }
 
-    fn write_concealed_to_clipboard(&self, text: String) -> bool {
+    fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
         self.write_to_clipboard(ClipboardItem::new_string(text));
-        true
+        copied(true)
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]

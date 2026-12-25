@@ -2258,20 +2258,21 @@ impl X11Client {
         state.clipboard_item.replace(item);
     }
 
-    pub(crate) fn write_concealed_to_clipboard(&self, text: String) -> bool {
+    pub(crate) fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
         let mut state = self.0.borrow_mut();
-        let copied = state
+        let succeeded = state
             .clipboard
             .set_concealed(text.clone())
             .context("X11: Failed to write a concealed copy to clipboard (clipboard)")
             .log_with_level(log::Level::Debug)
             .is_some();
-        if copied {
+        if succeeded {
             state
                 .clipboard_item
                 .replace(gpui::ClipboardItem::new_string(text));
         }
-        copied
+        drop(state);
+        copied(succeeded);
     }
 
     pub(crate) fn read_from_primary(&self) -> Option<gpui::ClipboardItem> {

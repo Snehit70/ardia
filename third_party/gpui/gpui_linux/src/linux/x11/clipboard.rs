@@ -39,7 +39,7 @@ use x11rb::{
         xproto::{
             Atom, AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, PropMode, Property,
             PropertyNotifyEvent, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent,
-            SelectionRequestEvent, Time, WindowClass,
+            SelectionRequestEvent, Time, Window, WindowClass,
         },
     },
     rust_connection::RustConnection,
@@ -108,7 +108,7 @@ const SHORT_TIMEOUT_DUR: Duration = Duration::from_millis(10);
 #[derive(Debug, PartialEq, Eq)]
 enum ManagerHandoverState {
     Idle,
-    InProgress,
+    InProgress { manager: Window },
     Finished,
 }
 
@@ -669,14 +669,14 @@ impl Inner {
         Ok(false)
     }
 
-    fn handle_selection_request(&self, event: SelectionRequestEvent) -> Result<()> {
+    fn handle_selection_request(&self, event: SelectionRequestEvent) -> Result<bool> {
         let selection = match self.kind_of(event.selection) {
             Some(kind) => kind,
             None => {
                 log::warn!(
                     "Received a selection request to a selection other than the CLIPBOARD, PRIMARY or SECONDARY. This is unexpected."
                 );
-                return Ok(());
+                return Ok(false);
             }
         };
 
@@ -763,7 +763,15 @@ impl Inner {
             )
             .map_err(into_unknown)?;
 
-        self.server.conn.flush().map_err(into_unknown)
+        self.server.conn.flush().map_err(into_unknown)?;
+        Ok(success)
+    }
+
+    fn from_clipboard_manager(&self, event: &SelectionRequestEvent, manager: Window) -> bool {
+        let same_client = !self.server.conn.setup().resource_id_mask;
+        manager != NONE
+            && event.selection == self.atoms.CLIPBOARD
+            && event.requestor & same_client == manager & same_client
     }
 
     fn handed_over(&self, served: &[Atom]) -> bool {
@@ -793,6 +801,15 @@ impl Inner {
             return Ok(());
         }
 
+        let manager = self
+            .server
+            .conn
+            .get_selection_owner(self.atoms.CLIPBOARD_MANAGER)
+            .map_err(into_unknown)?
+            .reply()
+            .map_err(into_unknown)?
+            .owner;
+
         // It's important that we lock the state before sending the request
         // because we don't want the request server thread to lock the state
         // after the request but before we can lock it here.
@@ -811,7 +828,7 @@ impl Inner {
             .map_err(into_unknown)?;
         self.server.conn.flush().map_err(into_unknown)?;
 
-        *handover_state = ManagerHandoverState::InProgress;
+        *handover_state = ManagerHandoverState::InProgress { manager };
         let max_handover_duration = Duration::from_millis(100);
 
         // Note that we are using a parking_lot condvar here, which doesn't wake up
@@ -897,17 +914,20 @@ fn serve_requests(context: Arc<Inner>) -> Result<(), Box<dyn std::error::Error>>
                     context.atom_name(event.target),
                 );
                 // Someone is requesting the clipboard content from us.
-                context
+                let written = context
                     .handle_selection_request(event)
                     .map_err(into_unknown)?;
 
                 // if we are in the progress of saving to the clipboard manager
                 // make sure we save that we have finished writing
                 let handover_state = context.handover_state.lock();
-                if *handover_state == ManagerHandoverState::InProgress {
+                if let ManagerHandoverState::InProgress { manager } = *handover_state {
                     // Only set written, when the actual contents were written,
                     // not just a response to what TARGETS we have.
-                    if event.target != context.atoms.TARGETS {
+                    if written
+                        && event.target != context.atoms.TARGETS
+                        && context.from_clipboard_manager(&event, manager)
+                    {
                         log::trace!("The contents were written to the clipboard manager.");
                         served.push(event.target);
                         // if we have written and notified, make sure to notify that we are done
@@ -929,7 +949,7 @@ fn serve_requests(context: Arc<Inner>) -> Result<(), Box<dyn std::error::Error>>
                     continue;
                 }
                 let handover_state = context.handover_state.lock();
-                if *handover_state == ManagerHandoverState::InProgress {
+                if matches!(*handover_state, ManagerHandoverState::InProgress { .. }) {
                     // Note that some clipboard managers send a selection notify
                     // before even sending a request for the actual contents.
                     // (That's why we use "notified" & "served")
@@ -1348,13 +1368,16 @@ mod tests {
     };
 
     use super::{
-        Clipboard, ClipboardData, ClipboardKind, Error, Inner, WaitConfig, XContext,
-        clipboard_data, concealed_data, handover_is_complete, serve_requests,
+        Clipboard, ClipboardData, ClipboardKind, Error, Inner, ManagerHandoverState, WaitConfig,
+        XContext, clipboard_data, concealed_data, handover_is_complete, serve_requests,
     };
     use gpui::{ClipboardItem, Image, ImageFormat};
     use x11rb::{
+        NONE,
         connection::{Connection, RequestConnection},
-        protocol::xproto::{Atom, ConnectionExt as _},
+        protocol::xproto::{
+            Atom, ConnectionExt as _, EventMask, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, Time,
+        },
         wrapper::ConnectionExt as _,
     };
 
@@ -1454,6 +1477,63 @@ mod tests {
             owner.server.conn.sync().unwrap();
             assert!(!targets().contains(&hint));
             assert!(matches!(read(hint), Err(Error::ContentNotAvailable)));
+        });
+    }
+
+    #[test]
+    fn a_handover_waits_until_the_clipboard_manager_itself_read_the_hint() {
+        with_display(|owner, bystander| {
+            let manager = XContext::new(&owner.display).unwrap();
+            manager
+                .conn
+                .set_selection_owner(
+                    manager.win_id,
+                    owner.atoms.CLIPBOARD_MANAGER,
+                    Time::CURRENT_TIME,
+                )
+                .unwrap();
+            manager.conn.sync().unwrap();
+            Clipboard {
+                inner: owner.clone(),
+            }
+            .set_concealed("abandon art".into())
+            .unwrap();
+            owner.ask_clipboard_manager_to_request_our_data().unwrap();
+            let read = |reader, format| {
+                owner
+                    .read_single(reader, ClipboardKind::Clipboard, format)
+                    .is_ok()
+            };
+            manager
+                .conn
+                .send_event(
+                    false,
+                    owner.server.win_id,
+                    EventMask::NO_EVENT,
+                    SelectionNotifyEvent {
+                        response_type: SELECTION_NOTIFY_EVENT,
+                        sequence: 0,
+                        time: Time::CURRENT_TIME.into(),
+                        requestor: owner.server.win_id,
+                        selection: owner.atoms.CLIPBOARD_MANAGER,
+                        target: owner.atoms.SAVE_TARGETS,
+                        property: NONE,
+                    },
+                )
+                .unwrap();
+            manager.conn.sync().unwrap();
+            let finished = || {
+                assert!(read(bystander, owner.atoms.TARGETS));
+                *owner.handover_state.lock() == ManagerHandoverState::Finished
+            };
+
+            assert!(read(&manager, owner.atoms.UTF8_STRING));
+            assert!(read(bystander, owner.atoms.PASSWORD_HINT_TARGET));
+            assert!(!finished());
+            assert!(!read(&manager, owner.atoms.PNG__MIME));
+            assert!(!finished());
+            assert!(read(&manager, owner.atoms.PASSWORD_HINT_TARGET));
+            assert!(finished());
         });
     }
 
