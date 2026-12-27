@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 use super::native_notices::{self, notice_watch_ended, parse_notice};
 
+#[path = "host_loop/clipboard.rs"]
 mod clipboard;
 
 use clipboard::{
