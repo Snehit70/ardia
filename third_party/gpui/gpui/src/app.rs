@@ -4697,8 +4697,11 @@ mod test {
         assert!(cx.update(|cx| conceal("shared", cx)));
         assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
 
-        cx.update(|cx| cx.isolate_clipboard());
+        let handed_over = Rc::new(RefCell::new(Vec::new()));
+        let record = handed_over.clone();
+        cx.update(|cx| cx.isolate_clipboard(move |item| record.borrow_mut().push(item.clone())));
         assert!(cx.update(|cx| conceal("private", cx)));
+        assert_eq!(*handed_over.borrow(), [item("private")]);
         assert_eq!(
             cx.update(|cx| cx.read_from_clipboard()),
             Some(item("private"))
