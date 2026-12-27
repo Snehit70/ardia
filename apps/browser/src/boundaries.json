@@ -820,10 +820,11 @@
     {
       "id": "search-engine:customEngineFrom",
       "source": "sync",
-      "guard": "A custom search template must be http(s), hold %s and keep it out of the site's address, so the typed text can never pick the host. The desktop app can send only a SuggestRequest, which an engine or an approved provider builds from its own template with a host the typed text can't change",
+      "guard": "A custom search template must be http(s), hold %s and keep it out of the site's address, so the typed text can never pick the host. The desktop app can send only a SuggestRequest, which an engine or an approved provider builds from its own template with a host the typed text can't change. Only a built-in engine's request carries cookies",
       "checks": [
         "crates/ardia-omnibox/src/engines.rs#pub fn search_template_error",
-        "crates/ardia-omnibox/src/suggest_request.rs#fn host_is_fixed"
+        "crates/ardia-omnibox/src/suggest_request.rs#fn host_is_fixed",
+        "crates/ardia-omnibox/src/suggest_request.rs#fn query_is_sent"
       ],
       "findings": [
         "C2",
@@ -2037,7 +2038,7 @@
       "source": "other-app",
       "guard": "Linux reads /etc/1password/custom_allowed_browsers only to decide whether to show the 1Password pairing hint: the folder must not be a symlink, must be a root-owned folder writable by no one but its owner and searchable by others; the file is opened with O_NOFOLLOW and O_NONBLOCK and its own fstat must show a root-owned regular file writable by no one but its owner, readable by others and at most 64 KiB; it must be UTF-8, and a line counts only when it is ardia once surrounding whitespace is trimmed. Anything else shows the hint. The copied command refuses and leaves alone any untrusted folder: it goes on only when find positively confirms an existing /etc/1password is a real folder that root owns and only root can write, then sets that verified folder to 0755 so 1Password and Ardia can read inside it; a missing folder is created root:root 0755 and confirmed the same way. It then touches an existing file only when find positively confirms a regular, root-owned file with one link that only root can write (anything else, including find failing, refuses). It checks the last byte with od so a file ending in NUL still gets a newline, adds ardia once on its own line and sets the file root:root 0644.",
       "checks": [
-        "crates/ardia-ui/src/settings/extras.rs#fn read_allowed_browsers",
+        "crates/ardia-ui/src/settings/extras/unix.rs#fn read_allowed_browsers",
         "crates/ardia-ui/src/settings/extras.rs#the_allowlist_counts_only_when_root_owns_it_and_others_cannot_write",
         "crates/ardia-ui/src/settings/extras.rs#linux_pairs_1password_through_its_allowed_browsers_file",
         "crates/ardia-app/src/password_app_pairing.rs#the_linux_allowlist_is_trusted_only_when_others_cannot_change_it",
