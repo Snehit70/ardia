@@ -56,6 +56,10 @@ pub trait HostLoop {
 
     fn place_native_view(&self, _window: u64, _view: u64, _placement: NativeViewFrame, _seq: u64) {}
 
+    fn rounds_page_corners(&self) -> bool {
+        false
+    }
+
     fn watch_native_views(&self, _notice: Box<dyn FnMut(NativeViewNotice)>) {}
 
     fn settle_native_view_notices(&self) {}
@@ -64,7 +68,9 @@ pub trait HostLoop {
 
     fn native_view_attached(&self, _window: u64, _view: u64, _generation: u64, _attached: bool) {}
 
-    fn write_clipboard_text(&self, _text: String) {}
+    fn write_clipboard_text(&self, _text: String) -> bool {
+        false
+    }
 
     fn write_concealed_clipboard_text(&self, _text: String, copied: Box<dyn FnOnce(bool)>) {
         copied(false)
@@ -90,6 +96,7 @@ pub struct NativeViewFrame {
     pub frame: gpui::Bounds<i32>,
     pub visible: gpui::Bounds<i32>,
     pub scale: f32,
+    pub radii: gpui::Corners<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +104,7 @@ pub enum NativeViewNotice {
     Focused(u64),
     Gone(u64),
     Committed(u64, u64),
+    PointerLock(u64, bool),
 }
 
 pub const ATTACHED_NEEDS_X11: &str =
