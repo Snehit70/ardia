@@ -510,8 +510,8 @@ class Browser(
         }
         val page = adopted ?: engine.open(opened.id, setup, primed = !select)
         watch(page)
-        val visited = if (adopted == null) url.takeIf { savedState != null } else carrying?.visited?.url
-        if (visited != null) recordCarriedVisit(opened.id, page, visited, if (visited == url) title.orEmpty() else "", transitionOf(kind))
+        val carriesVisit = if (adopted == null) savedState != null else LinkPeek.stillShows(carrying?.visited?.url, url)
+        if (carriesVisit) recordCarriedVisit(opened.id, page, url, title.orEmpty(), transitionOf(kind))
         if (select) showTab(opened.id)
         return opened.id
     }

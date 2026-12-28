@@ -87,6 +87,17 @@ class LinkPeekTest {
     }
 
     @Test
+    fun aMovedPageRecordsOnlyAVisitToTheAddressItShows() {
+        assertTrue(LinkPeek.stillShows("https://example.com/a", "https://example.com/a"))
+        assertTrue(LinkPeek.stillShows("https://example.com/a", "https://example.com/a#part"))
+        assertFalse(LinkPeek.stillShows("https://example.com/a", "https://unreachable.example/"))
+        assertFalse(LinkPeek.stillShows(null, "https://example.com/a"))
+        val browser = File("src/main/kotlin/com/ardia/android/browse/Browser.kt").readText()
+        assertTrue("LinkPeek.stillShows(carrying?.visited?.url, url)" in browser)
+        assertTrue("recordCarriedVisit(opened.id, page, url, title.orEmpty(), transitionOf(kind))" in browser)
+    }
+
+    @Test
     fun openAsTabTriesTheLoadedPageBeforeItOpensAnotherOne() {
         val browser = File("src/main/kotlin/com/ardia/android/browse/Browser.kt").readText()
         fun body(signature: String) = browser.substringAfter(signature, "").substringBefore("\n    }\n").also { assertTrue(signature, it.isNotEmpty()) }

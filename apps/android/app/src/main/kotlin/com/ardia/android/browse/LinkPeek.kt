@@ -1,5 +1,6 @@
 package com.ardia.android.browse
 
+import com.ardia.browser.BrowserUrl
 import com.ardia.browser.Page
 import com.ardia.browser.PageEvent
 import com.ardia.browser.PressTarget
@@ -43,6 +44,9 @@ object LinkPeek {
             isPrivate = isPrivate,
             after = sourceTabId,
         )
+
+    fun stillShows(visitedUrl: String?, pageUrl: String): Boolean =
+        visitedUrl != null && BrowserUrl.withoutFragment(visitedUrl) == BrowserUrl.withoutFragment(pageUrl)
 
     fun popupParent(openerId: String, peekSourceTabId: String?): String =
         if (isPeekId(openerId) && peekSourceTabId != null) peekSourceTabId else openerId

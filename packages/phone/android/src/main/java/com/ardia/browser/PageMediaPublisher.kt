@@ -180,7 +180,7 @@ class PageMediaPublisher<R : Any>(
 
     fun renamed(newId: String) {
         pageId = newId
-        if (shownState != PageMediaState.None.wire) publishControl()
+        if (shownState != PageMediaState.None.wire || events.dueAt != null) publishControl()
     }
 
     fun ended() {
