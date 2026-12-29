@@ -1,5 +1,8 @@
 #[path = "../secrets/linux.rs"]
 pub(crate) mod account_secrets;
+#[cfg(test)]
+#[path = "../capture/memory_tests.rs"]
+mod capture_memory_tests;
 #[path = "../child_cpu/counters.rs"]
 pub(crate) mod child_counters;
 #[path = "../child_cpu/linux.rs"]
@@ -8,6 +11,9 @@ pub(crate) mod child_cpu;
 pub(crate) mod chromium_secrets;
 #[path = "../cli/platform.rs"]
 pub(crate) mod cli;
+#[cfg(test)]
+#[path = "../shell/concealed_copy_tests.rs"]
+mod concealed_copy_tests;
 #[path = "../system_contrast/linux.rs"]
 pub(crate) mod contrast_portal;
 #[path = "../control_peer/linux.rs"]
@@ -94,6 +100,8 @@ pub(crate) mod session_end;
 pub(crate) mod setup_driver;
 #[path = "../shell/linux.rs"]
 pub(crate) mod shell_backend;
+#[path = "../spawn/answer.rs"]
+pub(crate) mod spawn_answer;
 #[cfg(test)]
 #[path = "../spawn/linux_tests.rs"]
 mod spawn_tests;

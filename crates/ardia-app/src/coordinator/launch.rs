@@ -139,6 +139,9 @@ impl AppCoordinator {
         self.load_app_icon();
         self.after_first_windows(AppCoordinator::restore_app_icon);
         self.after_first_windows(|_| crate::system_probe::prewarm_login_item());
+        self.after_first_windows(|app| {
+            ardia_ui::host::UiHost::prepare_native_popovers(app);
+        });
         let launch_consent = crate::counted::token();
         self.after_first_windows(move |_| {
             crate::system_probe::prewarm_default_browser_then(move |is_default| {
@@ -186,6 +189,7 @@ impl AppCoordinator {
         }
         self.schedule_release_notes_after_update();
         self.finish_profile_deletions();
+        self.sweep_webkit_stores();
         self.mark_dirty();
     }
 }

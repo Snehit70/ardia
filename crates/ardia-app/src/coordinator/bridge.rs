@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
-use ardia_engine::{CastRoute, EngineProfileId, EngineTabId, EngineWindowId, Rect};
+use ardia_engine::{CastRoute, EngineProfileId, EngineTabId, EngineWindowId, PageSlot};
 use ardia_state::{ProfileId, TabId, WindowId};
 use ardia_theme::IconTheme;
 use ardia_ui::host_data::{ExtensionItem, ExtensionList, ImportProgress, SyncStatus};
@@ -266,7 +266,7 @@ impl Bridge {
         })
     }
 
-    pub(crate) fn asks_in(&self, frames: &[(TabId, Rect)]) -> bool {
+    pub(crate) fn asks_in(&self, frames: &[(TabId, PageSlot)]) -> bool {
         let asking = self.asking_tab.as_ref();
         frames.iter().any(|(tab, _)| Some(tab) == asking)
     }
@@ -297,6 +297,7 @@ impl Bridge {
 #[derive(Default)]
 pub struct Bridge {
     pub path_pickers: crate::path_picker::PathPickers,
+    pub(crate) open_file_asks: crate::path_picker::OpenFileAsks,
     pub windows: crate::maps::MirroredBiMap<WindowId, EngineWindowId>,
     pub tabs: crate::maps::MirroredBiMap<TabId, EngineTabId>,
     pub tab_bindings: HashMap<TabId, TabBinding>,
@@ -312,6 +313,8 @@ pub struct Bridge {
     pub(crate) profile_load_waiters: HashMap<ProfileId, Vec<crate::installed_apps::Deferred>>,
     pub next_profile_wait: u64,
     pub profile_generations: HashMap<ProfileId, u64>,
+    pub(crate) search_engine_reads:
+        HashMap<ProfileId, crate::extensions::changes::search_engines::Reads>,
     pub stale_profile_recoveries: HashMap<ProfileId, u32>,
     pub recovering_stale_folders: HashSet<String>,
     pub profile_failures: HashMap<ProfileId, u32>,
@@ -332,16 +335,18 @@ pub struct Bridge {
     pub(crate) little_page_downloads:
         HashMap<EngineTabId, crate::little_downloads::LittlePageDownloads>,
     pub(crate) adopting_offers: HashSet<EngineTabId>,
+    pub(crate) web_app_links: HashMap<EngineTabId, WindowId>,
     pub(crate) new_tab_offers: HashSet<EngineTabId>,
     pub(crate) link_keys_applied: Option<(&'static str, &'static str)>,
     pub(crate) pages_peeking_other_sites: Vec<EngineTabId>,
     pub(crate) open_link_pages: crate::peek_links::open_pages::OpenPages,
+    pub(crate) offered_pages: crate::offered_page::OfferedPages,
     pub(crate) search_settings_sent: Option<Arc<ardia_state::settings::Settings>>,
     pub(crate) adaptive_dark_sent: Option<crate::adaptive_dark::Plan>,
     pub(crate) unbound_commits: crate::control_events::UnboundCommits,
     pub(crate) page_notes: crate::page_notifications::Book,
     pub shown: HashMap<WindowId, Vec<TabId>>,
-    pub(crate) page_slots: HashMap<WindowId, Vec<(TabId, Rect)>>,
+    pub(crate) page_slots: HashMap<WindowId, Vec<(TabId, PageSlot)>>,
     pub(crate) page_holes: HashMap<WindowId, Vec<(TabId, ardia_engine::PageHole)>>,
     pub(crate) mounted_viewports: HashMap<WindowId, Vec<TabId>>,
     pub resize_acks: crate::resize_acks::ResizeAcks,
@@ -369,6 +374,7 @@ pub struct Bridge {
     pub(crate) chromium_groups: crate::chromium_groups::ChromiumGroups,
     pub window_profiles: HashMap<WindowId, ProfileId>,
     pub profile_switch_refocus: HashMap<WindowId, (ProfileId, TabId)>,
+    pub(crate) swipe_tail: crate::reconcile::swipe_tail::SwipeTail,
     pub default_page_zoom: HashMap<(EngineProfileId, u64), u64>,
     pub followed_page_zoom: Option<u64>,
     pub tab_icons: HashMap<TabId, TabIcon>,
@@ -382,6 +388,7 @@ pub struct Bridge {
     pub readers: crate::reader::ReaderBook,
     pub open_when_done: HashSet<String>,
     pub(crate) history_loaded: HashMap<ProfileId, crate::history_sync::HistoryLoadState>,
+    pub(crate) range_clears: crate::history_sync::RangeClears,
     pub downloads_watched: HashSet<String>,
     pub(crate) downloads_relist_pending: HashMap<String, crate::counted::Counted<()>>,
     pub(crate) downloads_shown: HashSet<(String, bool)>,
@@ -411,7 +418,6 @@ pub struct Bridge {
     pub(crate) extension_windows: crate::extension_windows::ExtensionWindows,
     pub closing_tabs: HashSet<EngineTabId>,
     pub(crate) leaving_pages: crate::leaving_pages::LeavingPages,
-    pub reparenting_tabs: HashSet<EngineTabId>,
     pub leave_states: HashMap<EngineTabId, LeaveState>,
     pub open_questions: HashMap<EngineTabId, super::leaving::OpenQuestion>,
     pub strays: HashMap<WindowId, EngineTabId>,
@@ -420,6 +426,7 @@ pub struct Bridge {
     pub(crate) app_windows: HashMap<WindowId, ardia_platform::HostWindowHandle>,
     pub gpui_requested: HashSet<WindowId>,
     pub(crate) placed_windows: HashSet<WindowId>,
+    pub(crate) exact_places: HashMap<WindowId, Option<u64>>,
     pub cast_routes: Vec<CastRoute>,
     pub extension_lists: HashMap<ProfileId, Vec<(ExtensionItem, bool)>>,
     pub extension_lists_revision: u64,
@@ -452,8 +459,8 @@ pub struct Bridge {
     pub import: Option<ImportProgress>,
     pub import_runs: u64,
     pub import_groups_made: usize,
-    pub import_tabs_lost: usize,
-    pub import_favorites_lost: usize,
+    pub(crate) import_tabs_made: crate::import_run::TabCounts,
+    pub(crate) import_tabs_lost: crate::import_run::TabCounts,
     #[cfg(test)]
     pub import_batches_refused: usize,
     pub import_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,

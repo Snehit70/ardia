@@ -58,6 +58,8 @@ void ArdiaWaylandHostedDetach(gfx::AcceleratedWidget widget);
 void ArdiaWaylandHostedDismissPopups(gfx::AcceleratedWidget widget);
 void ArdiaWaylandHostedExpectCommit(gfx::AcceleratedWidget widget,
                                     uint64_t seq);
+void ArdiaWaylandHostedInheritViewport(gfx::AcceleratedWidget widget,
+                                       gfx::AcceleratedWidget shown);
 void ArdiaWaylandHostedSetGeometry(gfx::AcceleratedWidget widget,
                                    const gfx::Size& logical_size,
                                    const gfx::Rect& logical_clip,
@@ -225,6 +227,16 @@ void* WaylandPageSurfaceOf(BrowserWindowInterface* browser) {
 #endif
 }
 
+void InheritWaylandViewport(BrowserWindowInterface* browser,
+                            BrowserWindowInterface* shown,
+                            uint64_t parent) {
+#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+  if (WaylandPageAttachedTo(shown, parent)) {
+    ui::ArdiaWaylandHostedInheritViewport(WidgetOf(browser), WidgetOf(shown));
+  }
+#endif
+}
+
 bool ShowWaylandPageInParent(BrowserWindowInterface* browser,
                              uint64_t parent,
                              int x,
@@ -265,11 +277,11 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
 #if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
   const std::optional<WaylandHostWindow> host = WaylandHostOf(parent);
   const gfx::AcceleratedWidget widget = WidgetOf(browser);
-  if (!host || widget == gfx::kNullAcceleratedWidget ||
-      ui::ArdiaWaylandHostedHostSurface(widget) != host->surface) {
+  if (!host || widget == gfx::kNullAcceleratedWidget) {
     return false;
   }
-  if (!ui::ArdiaWaylandHostedAttach(widget, host->surface, host->shell_surface,
+  if (ui::ArdiaWaylandHostedHostSurface(widget) == host->surface &&
+      !ui::ArdiaWaylandHostedAttach(widget, host->surface, host->shell_surface,
                                     host->toplevel, frame.x(), frame.y())) {
     return false;
   }

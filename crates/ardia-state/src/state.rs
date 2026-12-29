@@ -3,10 +3,9 @@ use crate::bookmarks::BookmarkTree;
 use crate::closed::{ClearedTabs, ClosedEntry, ClosedLists, LeftHistory};
 use crate::downloads::DownloadList;
 use crate::groups::{self, Groups, TabGroup};
-use crate::history::History;
+use crate::history::{History, HistoryMap};
 use crate::ids::{GroupId, ProfileId, SplitId, TabId, WindowId};
 use crate::model::{EffectiveLayout, Millis, PageKind, SidebarSide, TabLayout, TabPin};
-use crate::omnibox::engines::{SearchEngine, all_engines, engine_by_id, extension_engine_id};
 use crate::omnibox::suggest::SuggestionIndex;
 use crate::omnibox::typed_redirects::{TypedRedirect, TypedRedirects};
 use crate::persistence::migrations::WRITTEN_SESSION_VERSION;
@@ -23,7 +22,6 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
-pub type HistoryMap = IndexMap<String, Arc<History>>;
 pub type BookmarkMap = IndexMap<String, Arc<BookmarkTree>>;
 pub type ProfileMap = IndexMap<ProfileId, Arc<Profile>>;
 pub type WindowMap = IndexMap<WindowId, Arc<BrowserWindow>>;
@@ -86,6 +84,8 @@ pub struct LinkDecision {
     pub by: Option<RoutedBy>,
 }
 
+mod opening_profile;
+mod search_engines;
 mod session;
 
 fn to_json<T: serde::Serialize>(value: &T) -> Value {
@@ -473,7 +473,9 @@ impl BrowserState {
     }
 
     pub fn hidden_empty_card(&self, tab: &Tab) -> bool {
-        self.new_tab_opens_bar() && self.is_empty_card_tab(tab)
+        self.new_tab_opens_bar()
+            && self.is_empty_card_tab(tab)
+            && self.group_of(tab.id.as_str()).is_none()
     }
 
     pub(crate) fn is_untouched_new_tab(&self, tab: &Tab) -> bool {
@@ -730,11 +732,13 @@ impl BrowserState {
         profile: Option<&ProfileId>,
         closed_in: Option<&WindowId>,
     ) -> bool {
-        let default = ProfileId::new(&self.settings.default_profile_id);
-        let owner = profile
-            .filter(|p| self.profiles.contains_key(*p))
-            .unwrap_or(&default);
-        w.lists_closed_from(owner, closed_in)
+        match profile.filter(|p| self.profiles.contains_key(*p)) {
+            Some(owner) => w.lists_closed_from(owner, closed_in),
+            None => w.lists_closed_from(
+                &ProfileId::new(&self.settings.default_profile_id),
+                closed_in,
+            ),
+        }
     }
 
     pub fn lists_closed_group_in(
@@ -787,6 +791,11 @@ impl BrowserState {
             .get(window)
             .and_then(|w| w.tab_layout)
             .unwrap_or(self.settings.tab_layout)
+    }
+
+    pub fn letter_tiles(&self) -> bool {
+        use crate::settings::MinimalismPinnedIcons::Letters;
+        self.settings.minimalism_mode && self.settings.minimalism_pinned_icons == Letters
     }
 
     pub fn minimalism_in(&self, window: &str) -> bool {
@@ -1017,13 +1026,28 @@ impl BrowserState {
     }
 
     pub fn suggestion_history(&self, profile: &ProfileId) -> Option<&Arc<History>> {
-        self.history_of(&profile.suggestion_source())
+        self.history
+            .suggested(&self.engine_profile(&profile.suggestion_source()))
             .filter(|_| self.settings.command_bar_history)
     }
 
     pub fn suggestion_bookmarks(&self, profile: &ProfileId) -> Option<&Arc<BookmarkTree>> {
         self.bookmarks_of(&profile.suggestion_source())
             .filter(|_| self.settings.show_bookmarks)
+    }
+
+    pub(crate) fn edit_typed_redirects(
+        &mut self,
+        profile: &ProfileId,
+        edit: impl FnOnce(&mut TypedRedirects, &str) -> bool,
+    ) -> bool {
+        let engine = self.engine_profile(profile);
+        let mut next = (*self.typed_redirects).clone();
+        let changed = edit(&mut next, &engine);
+        if changed {
+            self.typed_redirects = Arc::new(next);
+        }
+        changed
     }
 
     pub fn suggestion_redirects(&self, profile: &ProfileId) -> &[TypedRedirect] {
@@ -1041,30 +1065,6 @@ impl BrowserState {
             history.into_iter().flat_map(|h| h.rows()),
             redirects.iter().map(TypedRedirect::row),
             bookmarks.into_iter().flat_map(|b| b.rows()),
-        )
-    }
-
-    pub fn search_engines(&self) -> Vec<SearchEngine> {
-        all_engines(
-            &self.settings.custom_search_engines,
-            &self.settings.extension_search_engines,
-            &self.settings.custom_search_url,
-        )
-    }
-
-    pub fn default_search_engine(&self) -> SearchEngine {
-        let engines = self.search_engines();
-        let controlling = self
-            .settings
-            .extension_search_engines
-            .iter()
-            .find(|e| e.is_default)
-            .map(|e| extension_engine_id(&e.extension_id));
-        engine_by_id(
-            &engines,
-            controlling
-                .as_deref()
-                .unwrap_or(&self.settings.search_engine),
         )
     }
 

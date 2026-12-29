@@ -53,6 +53,13 @@ impl Shell {
                 crate::window_roles::restack_utilities(&self.coordinator, cx);
             }
             ShellEffect::FocusWindow { window } => self.request_focus(window, None, cx),
+            ShellEffect::FocusWindowBehindWebApp { window } => {
+                if self.coordinator.gpui_window(&window).is_some()
+                    && crate::host_window::behind_an_engine_window(&self.coordinator, &window)
+                {
+                    self.request_focus(window, None, cx);
+                }
+            }
             ShellEffect::FocusWindowWithToken { window, token } => {
                 self.request_focus(window, Some(token), cx)
             }
@@ -124,7 +131,7 @@ impl Shell {
                         });
                 }
             }
-            ShellEffect::ChooseFilesToOpen { window, private } => {
+            ShellEffect::ChooseFilesToOpen { ask, private } => {
                 let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
                     files: true,
                     directories: false,
@@ -136,10 +143,10 @@ impl Shell {
                     .spawn_under(crate::counted::token(), async move {
                         match ardia_ui::file_prompt::picked_paths(paths).await {
                             Ok(paths) => {
-                                coordinator.open_chosen_files(window.as_ref(), private, paths);
+                                coordinator.open_chosen_files(ask.window(), private, paths);
                             }
                             Err(problem) => {
-                                coordinator.say_the_file_picker_failed(window.as_ref(), &problem);
+                                coordinator.say_the_file_picker_failed(ask.window(), &problem);
                             }
                         }
                     });
@@ -200,10 +207,7 @@ impl Shell {
                 let graphics = crate::graphics_report::lines(cx);
                 cx.write_to_clipboard(ClipboardItem::new_string(format!("{text}\n{graphics}")));
             }
-            ShellEffect::CopyImage(png) => {
-                let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, png);
-                cx.write_to_clipboard(ClipboardItem::new_image(&image));
-            }
+            ShellEffect::CopyImage(copy) => copy.write(|item| cx.write_to_clipboard(item)),
             ShellEffect::SyntheticInput { window, steps } => {
                 let found = if window.as_str() == crate::synthetic_input::IMPORT_WINDOW {
                     cx.windows().into_iter().find(|handle| {
