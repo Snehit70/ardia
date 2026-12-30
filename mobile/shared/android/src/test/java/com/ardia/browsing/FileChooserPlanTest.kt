@@ -1,5 +1,6 @@
 package com.ardia.browsing
 
+import com.ardia.browser.PageRequest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -73,13 +74,26 @@ class FileChooserPlanTest {
     @Test
     fun onlyFilesTheSiteAllowsAreHandedOver() {
         val filled = { name: String -> name == "photo" }
-        assertEquals(listOf("a"), UploadChoice.of(listOf("a", "b"), listOf("photo"), allowsMultiple = false, filled))
+        assertEquals(listOf("a"), UploadChoice.of(listOf("a", "b"), listOf("empty"), allowsMultiple = false, filled))
         assertEquals(listOf("a", "b"), UploadChoice.of(listOf("a", "a", "b"), emptyList(), allowsMultiple = true, filled))
+    }
+
+    @Test
+    fun aDismissedRequestCannotKeepALateCapture() {
+        for (dismissed in listOf(false, true)) {
+            val answers = mutableListOf<PageRequest.Answer>()
+            val request = PageRequest(PageRequest.Kind.FileChooser(listOf("image/*"), false, true), "example.org") { answers.add(it) }
+            if (dismissed) request.dismiss()
+            assertEquals(!dismissed, request.tryAnswer(PageRequest.Answer.Files(emptyList())))
+            assertEquals(false, request.tryAnswer(PageRequest.Answer.Files(emptyList())))
+            assertEquals(1, answers.size)
+        }
     }
 
     @Test
     fun aCaptureCountsOnlyOnceTheCameraWroteIt() {
         val filled = { name: String -> name == "video" }
+        assertEquals(listOf("video"), UploadChoice.of(listOf("unreadable"), listOf("video"), allowsMultiple = false, filled))
         assertEquals(listOf("video"), UploadChoice.of(emptyList(), listOf("photo", "video"), allowsMultiple = false, filled))
         assertEquals(listOf("video"), UploadChoice.of(listOf("video"), listOf("photo", "video"), allowsMultiple = false, filled))
         assertEquals(emptyList<String>(), UploadChoice.of(emptyList(), listOf("photo"), allowsMultiple = false, filled))

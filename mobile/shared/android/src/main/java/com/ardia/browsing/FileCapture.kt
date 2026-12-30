@@ -61,8 +61,8 @@ data class FileChooserPlan(
 
 object UploadChoice {
     fun <T> of(picked: List<T>, captures: List<T>, allowsMultiple: Boolean, isFilled: (T) -> Boolean): List<T> {
+        captures.firstOrNull(isFilled)?.let { return listOf(it) }
         val files = picked.distinct() - captures.toSet()
-        if (files.isEmpty()) return listOfNotNull(captures.firstOrNull(isFilled))
         return if (allowsMultiple) files else files.take(1)
     }
 }

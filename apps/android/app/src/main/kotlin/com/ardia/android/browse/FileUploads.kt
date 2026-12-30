@@ -41,7 +41,10 @@ class FileUploads(private val host: ComponentActivity) {
 
     fun choose(request: PageRequest) {
         val kind = request.kind as? PageRequest.Kind.FileChooser ?: return
-        current?.request?.dismiss()
+        if (current != null) {
+            if (current?.request !== request) request.dismiss()
+            return
+        }
         val plan = FileChooserPlan.of(kind.acceptTypes, kind.prefersCapture, MimeTypeMap.getSingleton()::getMimeTypeFromExtension)
         val upload = Upload(request, kind.allowsMultiple, plan)
         current = upload
@@ -66,6 +69,7 @@ class FileUploads(private val host: ComponentActivity) {
         }
         if (started || start(files(upload))) return
         current = null
+        upload.captures.forEach { CaptureFiles.discard(host, it) }
         upload.request.dismiss()
     }
 
@@ -109,14 +113,15 @@ class FileUploads(private val host: ComponentActivity) {
     private fun finish(result: ActivityResult) {
         val upload = current ?: return
         current = null
-        val chosen = if (result.resultCode == Activity.RESULT_OK) {
+        val chosen = if (!upload.request.isAnswered && result.resultCode == Activity.RESULT_OK) {
             UploadChoice.of(picked(result.data), upload.captures, upload.allowsMultiple) { CaptureFiles.isFilled(host, it) }
         } else {
             emptyList()
         }
         val capture = upload.captures.firstOrNull { it in chosen }
-        upload.captures.filter { it != capture }.forEach { CaptureFiles.discard(host, it) }
-        upload.request.answer(if (chosen.isEmpty()) PageRequest.Answer.Dismissed else PickedFiles.answer(host, chosen, capture))
+        val answer = if (chosen.isEmpty()) PageRequest.Answer.Dismissed else PickedFiles.answer(host, chosen, capture)
+        val delivered = upload.request.tryAnswer(answer)
+        upload.captures.filterNot { delivered && it == capture }.forEach { CaptureFiles.discard(host, it) }
     }
 
     private fun picked(data: Intent?): List<Uri> {
