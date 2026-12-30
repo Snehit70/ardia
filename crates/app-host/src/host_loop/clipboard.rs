@@ -19,48 +19,41 @@ pub(super) fn concealed_clipboard_file_args(uri: &str) -> String {
     json!({ "op": "writeConcealedClipboardFile", "uri": uri }).to_string()
 }
 
-pub(super) fn clipboard_write_refusal(json: &str) -> Option<String> {
-    serde_json::from_str::<Value>(json)
-        .ok()?
-        .get("error")
-        .map(Value::to_string)
-}
-
-pub(super) unsafe extern "C" fn clipboard_written(_context: *mut c_void, json: *const c_char) {
-    if json.is_null() {
-        return;
-    }
-    let json = unsafe { CStr::from_ptr(json) }.to_string_lossy();
-    if let Some(error) = clipboard_write_refusal(&json) {
-        log::warn!("the engine did not put the app's copy on the clipboard: {error}");
-    }
-}
-
-fn clipboard_write_succeeded(json: &str) -> bool {
-    serde_json::from_str::<Value>(json).is_ok_and(|reply| reply["ok"] == true)
-}
-
-pub(super) fn write_concealed(table: &TableLoop, args: &str, copied: Copied) {
-    if table.wayland_display.is_none() || table.host_call.is_none() || table.stopped.get() {
-        return copied(false);
-    }
+pub(super) fn write(table: &TableLoop, args: &str, copied: Copied) -> bool {
     let id = REGISTRY.with_borrow_mut(|registry| {
         let id = registry.mint();
         registry.copies.insert(id, copied);
         id
     });
-    table.call_host_for(id, "engine.op", args, 0, concealed_copy_answered);
+    if table.wayland_display.is_some()
+        && table.call_host_for(id, "engine.op", args, 0, clipboard_written)
+    {
+        return true;
+    }
+    finish(id, false);
+    false
 }
 
-unsafe extern "C" fn concealed_copy_answered(context: *mut c_void, json: *const c_char) {
-    let id = id_of(context);
+pub(super) fn cancel_pending() {
+    let copies = REGISTRY.with_borrow_mut(|registry| std::mem::take(&mut registry.copies));
+    for copied in copies.into_values() {
+        copied(false);
+    }
+}
+
+unsafe extern "C" fn clipboard_written(context: *mut c_void, json: *const c_char) {
+    let succeeded = !json.is_null()
+        && serde_json::from_slice::<Value>(unsafe { CStr::from_ptr(json) }.to_bytes())
+            .is_ok_and(|reply| reply["ok"] == true && reply.get("error").is_none());
+    finish(id_of(context), succeeded);
+}
+
+fn finish(id: u64, succeeded: bool) {
     let Some(copied) = REGISTRY.with_borrow_mut(|registry| registry.copies.remove(&id)) else {
         return;
     };
-    let succeeded = !json.is_null()
-        && clipboard_write_succeeded(&unsafe { CStr::from_ptr(json) }.to_string_lossy());
     if !succeeded {
-        log::warn!("the engine did not put the app's concealed copy on the clipboard");
+        log::warn!("the engine did not put the app's copy on the clipboard");
     }
     if catch_unwind(AssertUnwindSafe(|| copied(succeeded))).is_err() {
         log::error!("a GPUI clipboard answer panicked on the engine's loop");

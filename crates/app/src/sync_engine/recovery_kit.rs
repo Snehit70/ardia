@@ -7,7 +7,7 @@ mod files;
 use crate::platform::recovery_kit as platform;
 
 pub use files::TempKit;
-use files::{root_of_this_user, still_running, write_private_atomic};
+use files::{root_of_this_user, roots_left_by_this_user, still_running, write_private_atomic};
 pub use platform::{created_date, pdf, preview_png, qr_png};
 
 pub const PDF_NAME: &str = "Ardia Recovery Kit.pdf";
@@ -53,7 +53,11 @@ pub fn text(words: &[String], date: &str, device: &str) -> String {
 }
 
 fn temporary_root() -> PathBuf {
-    root_of_this_user(std::env::temp_dir().join(TEMPORARY_FOLDER))
+    root_of_this_user(shared_root())
+}
+
+fn shared_root() -> PathBuf {
+    std::env::temp_dir().join(TEMPORARY_FOLDER)
 }
 
 pub fn temporary_folder() -> PathBuf {
@@ -64,7 +68,10 @@ static KIT_WRITTEN: Mutex<bool> = Mutex::new(false);
 
 pub fn remove_temporary_kits() -> u64 {
     let written = KIT_WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    remove_kits_in(&temporary_root(), std::process::id(), *written)
+    roots_left_by_this_user(&shared_root())
+        .iter()
+        .map(|root| remove_kits_in(root, std::process::id(), *written))
+        .sum()
 }
 
 fn remove_kits_in(root: &std::path::Path, mine: u32, written: bool) -> u64 {
