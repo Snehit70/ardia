@@ -120,6 +120,11 @@ pub fn remove_temporary_kits_in_background() {
 pub fn write_temporary_kit(pdf: &[u8]) -> std::io::Result<PathBuf> {
     let mut written = KIT_WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
     *written = true;
+    let root = temporary_root();
+    std::fs::create_dir_all(&root)?;
+    if !roots_left_by_this_user(&shared_root()).contains(&root) {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
     let dir = temporary_folder();
     std::fs::create_dir_all(&dir)?;
     crate::fs_modes::set_mode(&dir, 0o700)?;
