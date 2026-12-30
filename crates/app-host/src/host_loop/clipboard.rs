@@ -3,7 +3,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use serde_json::{Value, json};
 
-use super::{REGISTRY, id_of};
+use super::{REGISTRY, TableLoop, id_of};
 
 pub(super) type Copied = Box<dyn FnOnce(bool)>;
 
@@ -13,6 +13,10 @@ pub(super) fn clipboard_write_args(text: &str) -> String {
 
 pub(super) fn concealed_clipboard_write_args(text: &str) -> String {
     json!({ "op": "writeConcealedClipboardText", "text": text }).to_string()
+}
+
+pub(super) fn concealed_clipboard_file_args(uri: &str) -> String {
+    json!({ "op": "writeConcealedClipboardFile", "uri": uri }).to_string()
 }
 
 pub(super) fn clipboard_write_refusal(json: &str) -> Option<String> {
@@ -36,7 +40,19 @@ fn clipboard_write_succeeded(json: &str) -> bool {
     serde_json::from_str::<Value>(json).is_ok_and(|reply| reply["ok"] == true)
 }
 
-pub(super) unsafe extern "C" fn concealed_copy_answered(context: *mut c_void, json: *const c_char) {
+pub(super) fn write_concealed(table: &TableLoop, args: &str, copied: Copied) {
+    if table.wayland_display.is_none() || table.host_call.is_none() || table.stopped.get() {
+        return copied(false);
+    }
+    let id = REGISTRY.with_borrow_mut(|registry| {
+        let id = registry.mint();
+        registry.copies.insert(id, copied);
+        id
+    });
+    table.call_host_for(id, "engine.op", args, 0, concealed_copy_answered);
+}
+
+unsafe extern "C" fn concealed_copy_answered(context: *mut c_void, json: *const c_char) {
     let id = id_of(context);
     let Some(copied) = REGISTRY.with_borrow_mut(|registry| registry.copies.remove(&id)) else {
         return;

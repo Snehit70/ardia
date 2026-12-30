@@ -1,3 +1,7 @@
+pub fn root_of_this_user(shared: std::path::PathBuf) -> std::path::PathBuf {
+    shared
+}
+
 pub fn still_running(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_ACCESS_DENIED, GetLastError, STILL_ACTIVE,

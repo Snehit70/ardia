@@ -30,8 +30,8 @@ mod clipboard;
 mod clipboard_image;
 
 use clipboard::{
-    Copied, clipboard_write_args, clipboard_written, concealed_clipboard_write_args,
-    concealed_copy_answered,
+    Copied, clipboard_write_args, clipboard_written, concealed_clipboard_file_args,
+    concealed_clipboard_write_args,
 };
 
 type Task = Box<dyn FnOnce()>;
@@ -617,21 +617,11 @@ impl HostLoop for TableLoop {
     }
 
     fn write_concealed_clipboard_text(&self, text: String, copied: Copied) {
-        if self.wayland_display.is_none() || self.host_call.is_none() || self.stopped.get() {
-            return copied(false);
-        }
-        let id = REGISTRY.with_borrow_mut(|registry| {
-            let id = registry.mint();
-            registry.copies.insert(id, copied);
-            id
-        });
-        self.call_host_for(
-            id,
-            "engine.op",
-            &concealed_clipboard_write_args(&text),
-            0,
-            concealed_copy_answered,
-        );
+        clipboard::write_concealed(self, &concealed_clipboard_write_args(&text), copied);
+    }
+
+    fn write_concealed_clipboard_file(&self, uri: String, copied: Copied) {
+        clipboard::write_concealed(self, &concealed_clipboard_file_args(&uri), copied);
     }
 
     fn window_closing(&self, window: u64) {
@@ -835,6 +825,24 @@ mod tests {
             Box::new(move |succeeded| copied.set(Some(succeeded))),
         );
         answer
+    }
+
+    #[test]
+    fn a_concealed_file_asks_for_its_own_marked_write() {
+        let table = fake_table_calling(clipboard_call);
+        let copied = Rc::new(Cell::new(None));
+        let answer = copied.clone();
+        table.write_concealed_clipboard_file(
+            "file:///tmp/a%20b.pdf".into(),
+            Box::new(move |succeeded| answer.set(Some(succeeded))),
+        );
+        assert_eq!(
+            CLIPBOARD_OPS.take(),
+            [json!({ "op": "writeConcealedClipboardFile", "uri": "file:///tmp/a%20b.pdf" })]
+        );
+        let (reply, context) = CLIPBOARD_REPLIES.take().pop().unwrap();
+        unsafe { reply(context, c"{\"error\":\"unsupported\"}".as_ptr()) };
+        assert_eq!(copied.get(), Some(false));
     }
 
     #[test]
