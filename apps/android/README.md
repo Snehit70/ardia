@@ -117,8 +117,8 @@ field, hidden, and screen readers get only what was typed (#13688).
 
 ## Uploads
 
-An upload button that names no photo or video type opens the file list without offering the camera, so a plain upload
-never asks for camera access. One extension the phone can't name opens the list to every file, because Android would
+Ardia offers the camera for JPEG photos and MP4 videos, including image and video wildcards. Other uploads
+open the file list without asking for camera access. One extension the phone can't name opens the list to every file, because Android would
 otherwise hide files the site accepts (#16319).
 
 ## Tabs in use

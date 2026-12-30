@@ -37,6 +37,18 @@ class FileChooserPlanTest {
     }
 
     @Test
+    fun cameraOptionsRequireAnAcceptedOutputFormat() {
+        for (type in listOf("image/png", ".gif", "video/webm", ".mov")) {
+            assertEquals(UploadRoute.Files, route(type))
+            assertEquals(UploadRoute.Files, route(type, capture = true))
+        }
+        val mixed = plan(".png,video/mp4")
+        assertEquals(false, mixed.offersPhoto)
+        assertEquals(true, mixed.offersVideo)
+        assertEquals(UploadRoute.Menu, mixed.route(cameraAllowed = true))
+    }
+
+    @Test
     fun refusingTheCameraLeavesTheFileList() {
         for (accept in listOf("image/*", "video/*", "image/*,video/*")) {
             assertEquals(UploadRoute.Files, plan(accept, capture = true).route(cameraAllowed = false))

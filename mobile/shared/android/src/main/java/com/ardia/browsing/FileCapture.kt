@@ -42,8 +42,8 @@ data class FileChooserPlan(
             }
             val types = resolved.flatten().distinct()
             val anything = asked.isEmpty() || ANYTHING in types
-            val namesImages = types.any { it.startsWith("image/") }
-            val namesVideos = types.any { it.startsWith("video/") }
+            val namesImages = "image/*" in types || "image/jpeg" in types
+            val namesVideos = "video/*" in types || "video/mp4" in types
             val images = anything || namesImages
             val videos = anything || namesVideos
             val opensEverything = anything || resolved.any { it.isEmpty() }
