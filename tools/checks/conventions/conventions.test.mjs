@@ -1726,6 +1726,7 @@ if (ARGS.includes("--expired")) {
       "DownloadsList.swift ShareLink(",
       "DraggableLink.swift draggable( cleaned",
       "DuoBrowsing.swift TextShare.present( cleaned",
+      "FileUploads.kt ClipData.newRawUri(",
       "LinkPasteboard.swift .setItems(",
       "LinkPasteboard.swift asteboard.url =",
       "LinkRow.swift .draggableLink( cleaned",
