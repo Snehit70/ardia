@@ -99,6 +99,7 @@ class Browser(
 
     private val archiveState = MutableStateFlow(false)
     val archiveOpen: StateFlow<Boolean> = archiveState.asStateFlow()
+    private val archiveRestore = ArchiveRestore(store, archiveState, ::showTab)
 
     private val settingsState = MutableStateFlow(false)
     val settingsOpen: StateFlow<Boolean> = settingsState.asStateFlow()
@@ -602,7 +603,7 @@ class Browser(
     }
 
     fun restoreArchived(id: String) {
-        scope.launch { ArchiveRestore(store, archiveState, ::showTab).restore(id) }
+        scope.launch { archiveRestore.restore(id) }
     }
 
     fun deleteArchived(ids: List<String>) {
@@ -771,7 +772,7 @@ class Browser(
     }
 
     fun openArchive() {
-        archiveState.value = true
+        archiveRestore.openArchive()
     }
 
     fun closeArchive() {
