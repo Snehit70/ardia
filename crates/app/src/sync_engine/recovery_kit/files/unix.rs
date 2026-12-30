@@ -75,7 +75,7 @@ mod tests {
         assert!(roots_left_by(me, &root).is_empty());
         std::fs::create_dir(&own).unwrap();
         assert_eq!(root_of(me, root.clone()), root);
-        assert_eq!(roots_left_by(me, &root), [own.clone()]);
+        assert_eq!(roots_left_by(me, &root), std::slice::from_ref(&own));
         std::fs::create_dir(&root).unwrap();
         assert_eq!(roots_left_by(me, &root), [root.clone(), own]);
         assert!(roots_left_by(me + 1, &root).is_empty());
