@@ -42,13 +42,14 @@ pub(crate) struct NativeViewPlacement {
 
 impl NativeViewPlacement {
     pub(crate) fn new(native_view: &PaintNativeView) -> Option<Self> {
-        if native_view.opacity <= 0. {
-            return None;
-        }
         let placement =
             NativeViewDevicePlacement::new(native_view, |view, container| view - container)?;
+        let mut container = placement.container;
+        if native_view.opacity <= 0. {
+            container[0] = -container[2];
+        }
         Some(Self {
-            container: placement.container,
+            container,
             view: placement.view,
             round_visible: native_view.round_visible_clip,
             layout: native_view.layout_size,
@@ -2303,7 +2304,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_at_no_opacity_has_no_place_in_the_window() {
+    fn a_page_at_no_opacity_stays_mapped_just_outside_the_window() {
         let bounds = Bounds::new(
             gpui::point(ScaledPixels(1100.), ScaledPixels(52.)),
             gpui::size(ScaledPixels(25.), ScaledPixels(25.)),
@@ -2315,13 +2316,12 @@ mod tests {
             gpui::ContentMask { bounds },
             Hsla::default(),
         );
-        for (opacity, placed) in [(0., false), (0.1, true), (1., true), (0., false)] {
+        for (opacity, left) in [(0., -25), (0.1, 1100), (1., 1100), (0., -25)] {
             view.opacity = opacity;
-            assert_eq!(
-                NativeViewPlacement::new(&view).is_some(),
-                placed,
-                "at {opacity}"
-            );
+            let placed = NativeViewPlacement::new(&view)
+                .expect("a page with no place is unmapped and may never report its size");
+            assert_eq!(placed.container, [left, 52, 25, 25], "at {opacity}");
+            assert_eq!(placed.view, [0, 0, 25, 25], "at {opacity}");
         }
     }
 
