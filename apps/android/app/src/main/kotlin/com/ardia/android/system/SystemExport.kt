@@ -99,19 +99,19 @@ class SystemSnapshotExporter(
     }
 
     private suspend fun publish(snapshot: SystemSnapshot, previous: SystemSnapshot): Boolean {
-        val (shown, saved) = withContext(Dispatchers.IO) {
-            val shown = snapshot.keepingIcons(previous, store::hasFavicon)
-            shown to (shown == previous || store.save(shown))
-        }
-        if (!saved) return false
-        if (shown != previous) {
-            last = shown
-            widgetIsBehind = true
-        }
-        if (widgetIsBehind) {
+        val saved = withContext(Dispatchers.IO) { save(snapshot.keepingIcons(previous, store::hasFavicon), previous) }
+        if (saved && widgetIsBehind) {
             refreshMacTabs()
             widgetIsBehind = false
         }
+        return saved
+    }
+
+    private fun save(shown: SystemSnapshot, previous: SystemSnapshot): Boolean {
+        if (shown == previous) return true
+        if (!store.save(shown)) return false
+        last = shown
+        widgetIsBehind = true
         return true
     }
 
