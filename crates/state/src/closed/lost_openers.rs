@@ -17,6 +17,7 @@ pub struct LostOpener {
     pub window: WindowId,
     pub profile: ProfileId,
     pub follows: bool,
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,6 +44,28 @@ impl LostOpeners {
         self.0.drain(..over);
     }
 
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut LostOpener> {
+        self.0.iter_mut()
+    }
+
+    pub fn awaits_a_pin(&self) -> bool {
+        self.0.iter().any(|lost| lost.pinned)
+    }
+
+    pub fn opener_of(&self, tab: &TabId) -> Option<&TabId> {
+        let of_tab = |lost: &&LostOpener| matches!(&lost.opened, Opened::Tab(id) if id == tab);
+        let lost = self.0.iter().find(of_tab)?;
+        lost.follows.then_some(&lost.opener)
+    }
+
+    pub fn leave_family(&mut self, tab: &TabId) {
+        for lost in &mut self.0 {
+            if matches!(&lost.opened, Opened::Tab(id) if id == tab) {
+                lost.follows = false;
+            }
+        }
+    }
+
     pub fn follow_no_more(&mut self, window: &WindowId, profile: &ProfileId) {
         for lost in &mut self.0 {
             if matches!(lost.opened, Opened::Tab(_))
@@ -65,7 +88,7 @@ impl LostOpeners {
                 Opened::Tab(id) => tabs.get(id).cloned().map(Opened::Tab),
                 Opened::Group(id) => groups.get(id).cloned().map(Opened::Group),
             };
-            let opener = tabs.get(&lost.opener).cloned();
+            let opener = tabs.get(&lost.opener).filter(|_| !lost.pinned).cloned();
             if opened.is_some() || opener.is_some() {
                 lost.window = window.clone();
             }

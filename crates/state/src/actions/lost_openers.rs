@@ -11,6 +11,7 @@ impl Tx<'_> {
                 window: t.window_id.clone(),
                 profile: t.profile_id.clone(),
                 follows: t.opener_id.is_some(),
+                pinned: false,
             })
         });
         let groups = self.s.groups.values().filter_map(|g| {
@@ -22,6 +23,7 @@ impl Tx<'_> {
                 window: g.window_id.clone(),
                 profile: g.profile_id.clone(),
                 follows: true,
+                pinned: false,
             })
         });
         let lost: Vec<LostOpener> = tabs.chain(groups).collect();
@@ -39,22 +41,56 @@ impl Tx<'_> {
         if self.s.closed.lost_openers.is_empty() {
             return;
         }
-        let keys: HashMap<TabId, TabId> = w
-            .tab_ids
-            .iter()
-            .filter_map(|id| self.s.tabs.get(id))
-            .map(|t| {
-                let key = if self.s.in_pinned_container(t.id.as_str()) {
-                    TabId::new(t.pin_key())
-                } else {
-                    t.history_key()
-                };
-                (t.id.clone(), key)
-            })
-            .collect();
-        self.closed_mut()
-            .lost_openers
-            .rename(&w.id, &keys, &HashMap::new());
+        let mut keys = HashMap::new();
+        let mut pins = HashMap::new();
+        for t in w.tab_ids.iter().filter_map(|id| self.s.tabs.get(id)) {
+            if self.s.in_pinned_container(t.id.as_str()) {
+                pins.insert(t.id.clone(), TabId::new(t.pin_key()));
+            } else {
+                keys.insert(t.id.clone(), t.history_key());
+            }
+        }
+        let kept = &mut self.closed_mut().lost_openers;
+        kept.rename(&w.id, &keys, &HashMap::new());
+        for lost in kept.iter_mut().filter(|lost| !lost.pinned) {
+            if let Some(key) = pins.get(&lost.opener) {
+                lost.opener = key.clone();
+                lost.pinned = true;
+            }
+        }
+    }
+
+    pub(super) fn give_pinned_openers_back(&mut self) {
+        if !self.s.closed.lost_openers.awaits_a_pin() {
+            return;
+        }
+        let mut lost_openers = self.s.closed.lost_openers.clone();
+        let mut found = false;
+        for lost in lost_openers.iter_mut().filter(|lost| lost.pinned) {
+            let Some(w) = self.s.windows.get(&lost.window) else {
+                continue;
+            };
+            let pin = w.tab_ids.iter().find(|id| {
+                self.s.in_pinned_container(id.as_str())
+                    && self.s.tabs[*id].pin_key() == lost.opener.as_str()
+                    && self.s.tabs[*id].profile_id == lost.profile
+            });
+            if let Some(pin) = pin {
+                lost.opener = pin.clone();
+                lost.pinned = false;
+                found = true;
+            }
+        }
+        if found {
+            self.closed_mut().lost_openers = lost_openers;
+            self.give_back_open_openers();
+        }
+    }
+
+    pub(super) fn leave_lost_family(&mut self, tab: &TabId) {
+        if self.s.closed.lost_openers.opener_of(tab).is_some() {
+            self.closed_mut().lost_openers.leave_family(tab);
+        }
     }
 
     pub(super) fn give_openers_back(
@@ -67,10 +103,15 @@ impl Tx<'_> {
             return;
         }
         self.closed_mut().lost_openers.rename(window, tabs, groups);
+        self.give_back_open_openers();
+    }
+
+    fn give_back_open_openers(&mut self) {
         let state = Arc::clone(&self.s.tabs);
         let open_groups = Arc::clone(&self.s.groups);
         let open = |lost: &LostOpener| {
-            state.contains_key(&lost.opener)
+            !lost.pinned
+                && state.contains_key(&lost.opener)
                 && match &lost.opened {
                     Opened::Tab(id) => state.contains_key(id),
                     Opened::Group(id) => open_groups.contains_key(id),
@@ -94,7 +135,10 @@ impl Tx<'_> {
                 }
                 Opened::Group(id) => {
                     if beside(&open_groups[id].window_id, &open_groups[id].profile_id)
-                        && open_groups[id].pinned_opener_id.is_none()
+                        && open_groups[id]
+                            .pinned_opener_id
+                            .as_ref()
+                            .is_none_or(|now| !state.contains_key(now))
                         && let Some(g) = self.group_mut(id)
                     {
                         g.pinned_opener_id = Some(lost.opener.clone());

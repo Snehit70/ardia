@@ -201,6 +201,40 @@ fn a_pinned_pages_links_stay_in_one_group_after_its_window_reopens() {
 }
 
 #[test]
+fn a_pinned_pages_links_stay_in_one_group_while_another_window_has_the_pin() {
+    let (mut w, window) = pinned_links(false);
+    w.open();
+    w.act(Action::CloseWindow { window });
+    reopen(&mut w);
+    let window = last_window(&w);
+    both_links_share_a_group(&mut w, &window);
+}
+
+#[test]
+fn links_from_a_page_in_a_pinned_folder_stay_in_one_group_after_the_folder_reopens() {
+    let mut w = World::new();
+    let window = w.open();
+    let page = w.open_tab(&window, PAGE);
+    w.open_tab(&window, OTHER);
+    w.set_setting("cmdClickCreatesTabGroup", true);
+    w.act(Action::GroupTabs {
+        tabs: vec![page.clone()],
+        name: "Folder".into(),
+        pinned: true,
+    });
+    let folder = w
+        .state
+        .group_of(page.as_str())
+        .expect("a folder")
+        .id
+        .clone();
+    w.open_child(&window, &page, ONE, true);
+    w.act(Action::CloseGroup { group: folder });
+    reopen(&mut w);
+    both_links_share_a_group(&mut w, &window);
+}
+
+#[test]
 fn a_pinned_pages_links_stay_in_one_group_after_the_group_reopens() {
     let (mut w, window) = pinned_links(false);
     let one = tab_at(&w, &window, ONE);
@@ -220,6 +254,35 @@ fn going_to_another_page_while_a_page_is_closed_still_ends_its_run_of_links() {
     close(&mut l.w, &l.page);
     for tab in [from_other, unrelated] {
         l.w.act(Action::ActivateTab { tab });
+    }
+    reopen(&mut l.w);
+    assert_eq!(l.w.state.tabs[&l.one].opener_id, None);
+}
+
+#[test]
+fn leaving_a_closed_pages_link_for_an_unrelated_page_ends_its_run_of_links() {
+    let mut l = links();
+    close(&mut l.w, &l.page);
+    let other = tab_at(&l.w, &l.window, OTHER);
+    for tab in [l.one.clone(), other] {
+        l.w.act(Action::ActivateTab { tab });
+    }
+    reopen(&mut l.w);
+    assert_eq!(l.w.state.tabs[&l.one].opener_id, None);
+}
+
+#[test]
+fn a_link_moved_to_another_window_and_back_stays_on_its_own() {
+    let mut l = links();
+    let away = l.w.open();
+    l.w.open_tab(&away, "https://away.example/");
+    close(&mut l.w, &l.page);
+    for window in [away, l.window.clone()] {
+        l.w.act(Action::MoveTab {
+            tab: l.one.clone(),
+            window,
+            index: 0,
+        });
     }
     reopen(&mut l.w);
     assert_eq!(l.w.state.tabs[&l.one].opener_id, None);
@@ -250,6 +313,7 @@ fn the_list_of_lost_openers_stays_bounded() {
             window: WindowId::new("w"),
             profile: state::ProfileId::new("default"),
             follows: true,
+            pinned: false,
         });
     }
     assert_eq!(lost.len(), MAX_LOST_OPENERS);

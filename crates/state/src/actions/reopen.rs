@@ -695,17 +695,11 @@ impl Tx<'_> {
         self.adopt_parked_pins(&id, &profile_id);
         self.reorder_window(&id);
         let w = self.s.windows[&id].clone();
-        let pins = w.tab_ids.iter().filter_map(|t| self.s.tabs.get(t));
-        let pins = pins.filter(|t| self.s.in_pinned_container(t.id.as_str()));
-        let mut back: HashMap<TabId, TabId> = pins
-            .map(|t| (TabId::new(t.pin_key()), t.id.clone()))
-            .collect();
         let closed = entry.tabs.iter().map(|t| t.tab_id.clone());
-        back.extend(
-            closed
-                .zip(&made)
-                .filter_map(|(old, new)| Some((old?, new.clone()))),
-        );
+        let back = closed.zip(&made);
+        let back = back
+            .filter_map(|(old, new)| Some((old?, new.clone())))
+            .collect();
         self.give_openers_back(&id, &back, &renamed.iter().cloned().collect());
         let pin = entry.active_pin.as_ref().and_then(|key| {
             w.tab_ids
