@@ -42,6 +42,9 @@ pub(crate) struct NativeViewPlacement {
 
 impl NativeViewPlacement {
     pub(crate) fn new(native_view: &PaintNativeView) -> Option<Self> {
+        if native_view.opacity <= 0. {
+            return None;
+        }
         let placement =
             NativeViewDevicePlacement::new(native_view, |view, container| view - container)?;
         Some(Self {
@@ -2297,6 +2300,29 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 16, "every reachable state was walked: {seen:?}");
+    }
+
+    #[test]
+    fn a_page_at_no_opacity_has_no_place_in_the_window() {
+        let bounds = Bounds::new(
+            gpui::point(ScaledPixels(1100.), ScaledPixels(52.)),
+            gpui::size(ScaledPixels(25.), ScaledPixels(25.)),
+        );
+        let mut view = PaintNativeView::new(
+            NativeViewId::for_test(1),
+            gpui::HitboxId::placeholder(),
+            bounds,
+            gpui::ContentMask { bounds },
+            Hsla::default(),
+        );
+        for (opacity, placed) in [(0., false), (0.1, true), (1., true), (0., false)] {
+            view.opacity = opacity;
+            assert_eq!(
+                NativeViewPlacement::new(&view).is_some(),
+                placed,
+                "at {opacity}"
+            );
+        }
     }
 
     #[test]
