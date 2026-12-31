@@ -538,6 +538,11 @@ impl Tx<'_> {
         let Some(w) = self.s.windows.get(window).cloned() else {
             return;
         };
+        if !self.s.closed.lost_openers.is_empty() {
+            self.closed_mut()
+                .lost_openers
+                .follow_no_more(window, profile);
+        }
         for id in &w.tab_ids {
             if self
                 .s

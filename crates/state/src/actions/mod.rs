@@ -37,6 +37,7 @@ mod group_ops;
 mod layout_restore;
 mod left_histories;
 mod library;
+mod lost_openers;
 mod move_tabs;
 mod new_tab_command;
 mod peek;
