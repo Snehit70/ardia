@@ -93,6 +93,11 @@ mod tests {
         app.popup_resized(tab, width, height, None);
     }
 
+    fn pass(app: &AppCoordinator, clock: &HeldClock, time: Duration) {
+        clock.advance(time);
+        app.pump();
+    }
+
     fn shown(app: &AppCoordinator) -> Option<(f32, f32)> {
         let bridge = app.bridge.lock();
         let entry = &bridge.popups[&window()];
@@ -106,10 +111,10 @@ mod tests {
         open(&app, tab(7));
         report(&app, tab(7), 25.0, 25.0);
         assert_eq!(shown(&app), None, "the starting size is never on screen");
-        clock.advance(Duration::from_millis(100));
+        pass(&app, &clock, Duration::from_millis(100));
         report(&app, tab(7), 384.0, 560.0);
         assert_eq!(shown(&app), Some((384.0, 560.0)));
-        clock.advance(STARTING_SIZE_WAIT);
+        pass(&app, &clock, STARTING_SIZE_WAIT);
         assert_eq!(shown(&app), Some((384.0, 560.0)));
     }
 
@@ -131,9 +136,9 @@ mod tests {
         let app = app();
         open(&app, tab(7));
         report(&app, tab(7), 25.0, 25.0);
-        clock.advance(STARTING_SIZE_WAIT - Duration::from_nanos(1));
+        pass(&app, &clock, STARTING_SIZE_WAIT - Duration::from_nanos(1));
         assert_eq!(shown(&app), None);
-        clock.advance(Duration::from_nanos(1));
+        pass(&app, &clock, Duration::from_nanos(1));
         assert_eq!(shown(&app), Some((25.0, 25.0)));
     }
 
@@ -154,13 +159,17 @@ mod tests {
         let app = app();
         open(&app, tab(7));
         report(&app, tab(7), 25.0, 25.0);
-        clock.advance(Duration::from_millis(400));
+        pass(&app, &clock, Duration::from_millis(400));
         open(&app, tab(8));
         report(&app, tab(8), 25.0, 25.0);
-        clock.advance(Duration::from_millis(400));
+        pass(&app, &clock, Duration::from_millis(400));
         assert_eq!(shown(&app), None, "the second popup has its own wait");
-        app.close_popup(&window());
-        clock.advance(STARTING_SIZE_WAIT);
+        pass(&app, &clock, Duration::from_millis(100));
+        assert_eq!(shown(&app), Some((25.0, 25.0)));
+        open(&app, tab(9));
+        report(&app, tab(9), 25.0, 25.0);
+        app.bridge.lock().popups.remove(&window());
+        pass(&app, &clock, STARTING_SIZE_WAIT);
         assert!(app.bridge.lock().popups.is_empty());
     }
 
