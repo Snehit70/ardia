@@ -79,9 +79,9 @@ class SystemSnapshotExporter(
 
     private var last: SystemSnapshot? = null
     private var publishedLook: ProfileLook? = null
-    private var iconsUnshown = true
+    private var widgetIsBehind = true
     private val sourcesWithoutIcon = HashSet<String>()
-    private val unreachedSources = HashSet<String>()
+    private val attempts = HashMap<String, Int>()
 
     suspend fun export(snapshot: SystemSnapshot) {
         val previous = last ?: withContext(Dispatchers.IO) { store.loadSnapshot() }
@@ -95,7 +95,7 @@ class SystemSnapshotExporter(
             publishedLook = snapshot.look
         }
         fetchFavicons(snapshot)
-        if (publish(snapshot, checkNotNull(last)) && iconsUnshown) showMacTabs()
+        publish(snapshot, checkNotNull(last))
     }
 
     private suspend fun publish(snapshot: SystemSnapshot, previous: SystemSnapshot): Boolean {
@@ -103,16 +103,16 @@ class SystemSnapshotExporter(
             val shown = snapshot.keepingIcons(previous, store::hasFavicon)
             shown to (shown == previous || store.save(shown))
         }
-        if (saved && shown != previous) {
+        if (!saved) return false
+        if (shown != previous) {
             last = shown
-            showMacTabs()
+            widgetIsBehind = true
         }
-        return saved
-    }
-
-    private suspend fun showMacTabs() {
-        refreshMacTabs()
-        iconsUnshown = false
+        if (widgetIsBehind) {
+            refreshMacTabs()
+            widgetIsBehind = false
+        }
+        return true
     }
 
     private suspend fun fetchFavicons(snapshot: SystemSnapshot) = withContext(Dispatchers.IO) {
@@ -123,11 +123,12 @@ class SystemSnapshotExporter(
             if (store.hasFavicon(name) || source in sourcesWithoutIcon || source in sources) continue
             sources[source] = name
         }
-        for ((source, name) in sources.entries.sortedBy { it.key in unreachedSources }.take(FAVICON_BUDGET)) {
+        for ((source, name) in sources.entries.sortedBy { attempts[it.key] ?: 0 }.take(FAVICON_BUDGET)) {
+            attempts.merge(source, 1, Int::plus)
             when (val answer = fetchIcon(source)) {
-                is FaviconAnswer.Found -> if (store.saveFavicon(answer.bytes, name)) iconsUnshown = true
+                is FaviconAnswer.Found -> if (store.saveFavicon(answer.bytes, name)) widgetIsBehind = true
                 FaviconAnswer.Gone -> sourcesWithoutIcon.add(source)
-                FaviconAnswer.Unreachable -> unreachedSources.add(source)
+                FaviconAnswer.Unreachable -> Unit
             }
         }
     }

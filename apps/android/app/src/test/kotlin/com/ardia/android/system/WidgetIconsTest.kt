@@ -31,6 +31,7 @@ class WidgetIconsTest {
     private var answer: suspend (String) -> FaviconAnswer = { FaviconAnswer.Unreachable }
     private val asked = mutableListOf<String>()
     private var refreshes = 0
+    private var whileRefreshing: suspend () -> Unit = {}
     private val tabs = snapshot("one.example")
 
     @Before
@@ -43,7 +44,7 @@ class WidgetIconsTest {
         macTabs = listOf(SystemDeviceTabs(SystemDevice("mac", "Mac", SystemDevice.MAC), hosts.map { SystemTab(it, "https://$it/", name(it)) })),
     )
 
-    private fun startArdia() = SystemSnapshotExporter(store, { refreshes += 1 }, {}) { source ->
+    private fun startArdia() = SystemSnapshotExporter(store, { whileRefreshing(); refreshes += 1 }, {}) { source ->
         asked += source
         answer(source)
     }
@@ -141,6 +142,51 @@ class WidgetIconsTest {
         val ardia = startArdia()
         repeat(2) { ardia.export(all) }
         assertEquals("icon", shownIcon("one.example"))
+    }
+
+    @Test
+    fun everySiteThatDidNotAnswerGetsAnotherTurn() = runBlocking {
+        val hosts = List(SystemSnapshotExporter.FAVICON_BUDGET + 1) { "silent$it.example" }
+        val ardia = startArdia()
+        repeat(2) { ardia.export(snapshot(*hosts.toTypedArray())) }
+        asked.clear()
+        ardia.export(snapshot(*hosts.toTypedArray()))
+        assertTrue("the last site was left out of the retries", hosts.last() in asked)
+    }
+
+    @Test
+    fun aSavedIconIsShownBeforeOtherSitesAreAsked() = runBlocking {
+        val two = snapshot("one.example", "two.example")
+        store.save(two)
+        store.saveFavicon("icon".toByteArray(), SystemStore.faviconName("one.example"))
+        var refreshesWhenAsked = 0
+        answer = {
+            refreshesWhenAsked = refreshes
+            FaviconAnswer.Unreachable
+        }
+        startArdia().export(two)
+        assertEquals(listOf("two.example"), asked)
+        assertEquals(1, refreshesWhenAsked)
+    }
+
+    @Test
+    fun aTabListWhoseRefreshWasInterruptedIsShownNextTime() = runBlocking {
+        answer = { FaviconAnswer.Gone }
+        val ardia = startArdia()
+        ardia.export(tabs)
+        val next = snapshot("two.example")
+        val refreshing = CompletableDeferred<Unit>()
+        whileRefreshing = {
+            refreshing.complete(Unit)
+            awaitCancellation()
+        }
+        val export = launch(start = CoroutineStart.UNDISPATCHED) { ardia.export(next) }
+        refreshing.await()
+        export.cancelAndJoin()
+        whileRefreshing = {}
+        val before = refreshes
+        ardia.export(next)
+        assertEquals(before + 1, refreshes)
     }
 
     @Test
