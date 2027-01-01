@@ -6,8 +6,11 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
@@ -43,7 +46,7 @@ class ReadingDirectionTest {
     private val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
 
     private val hebrew = "שלום לכולם"
-    private val hebrewAfterEnglish = "iPhone הוא טלפון חכם"
+    private val hebrewAfterEnglish = "iPhone טלפון חכם"
     private val arabic = "مرحبا بالجميع"
     private val english = "Hello everyone"
 
@@ -152,5 +155,18 @@ class ReadingDirectionTest {
         assertOnTheRight(shown[hebrew], width)
         assertOnTheLeft(shown[english], 0f)
         assertTrue(checkNotNull(shown["•"]).left > checkNotNull(shown[arabic]).right)
+    }
+
+    @Test
+    fun aSummarysTitleStartsOnItsOwnSide() = assertEachLineKeepsItsSide { SummaryTitle(it, Modifier.fillMaxWidth()) }
+
+    @Test
+    fun aBrowseForMeQuestionStartsOnItsOwnSide() = assertEachLineKeepsItsSide { Question(it) }
+
+    private fun assertEachLineKeepsItsSide(line: @Composable (String) -> Unit) {
+        for (phone in LayoutDirection.entries) {
+            for (text in listOf(hebrew, arabic, hebrewAfterEnglish)) assertOnTheRight(show(phone) { SelectionContainer { line(text) } }[text], far + side)
+            assertOnTheLeft(show(phone) { SelectionContainer { line(english) } }[english], 0f)
+        }
     }
 }
