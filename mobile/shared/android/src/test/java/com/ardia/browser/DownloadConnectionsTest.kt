@@ -1,8 +1,10 @@
 package com.ardia.browser
 
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.net.InetAddress
+import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.Collections
@@ -13,6 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import okhttp3.Dispatcher
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.After
@@ -316,5 +319,34 @@ class DownloadConnectionsTest {
         assertEquals(307, get(served, "/moved", null))
         assertEquals(1, served.requestsTo("/moved"))
         assertEquals(0, served.requestsTo("/next"))
+    }
+
+    private fun transportTo(vararg addresses: String) = HttpDownloadTransport(timeoutMillis = 10_000) {
+        OkHttpClient.Builder().proxy(Proxy.NO_PROXY).dns(
+            object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = addresses.map { InetAddress.getByAddress(hostname, InetAddress.getByName(it).address) }
+            },
+        )
+    }
+
+    private fun named(server: KeepAliveServer, path: String) = server.url.replace("127.0.0.1", "files.test") + path
+
+    @Test
+    fun aSiteWhoseFirstAddressIsDeadIsReachedOnItsNextOne() {
+        val served = server { ok }
+        val reached = transportTo("::1", "127.0.0.1")
+        assertEquals(200, reached.open(named(served, "/file"), emptyMap(), reached.newCall(null)).use { it.status })
+        assertEquals(1, served.requestsTo("/file"))
+        assertEquals(2, reached.connectAttempts.get())
+    }
+
+    @Test
+    fun aRequestTheSiteDroppedIsNotSentAgainToItsNextAddress() {
+        val served = server { error("the site hangs up") }
+        val dropped = transportTo("127.0.0.1", "127.0.0.1")
+        val error = runCatching { dropped.open(named(served, "/once"), emptyMap(), dropped.newCall(null)) }.exceptionOrNull()
+        assertTrue("$error", error is IOException)
+        assertEquals(1, served.requestsTo("/once"))
+        assertEquals(2, dropped.connectAttempts.get())
     }
 }
