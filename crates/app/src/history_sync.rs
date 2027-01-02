@@ -37,7 +37,7 @@ pub(crate) fn event_profile_folder(event: &ServiceEvent) -> &str {
     if folder.is_empty() { "Default" } else { folder }
 }
 
-fn owners_of(state: &BrowserState, event_folder: &str) -> Vec<ProfileId> {
+pub(crate) fn owners_of(state: &BrowserState, event_folder: &str) -> Vec<ProfileId> {
     let canonical = crate::reconcile::chromium_profile_folder(event_folder);
     state
         .profile_order

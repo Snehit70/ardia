@@ -414,7 +414,7 @@ clipboard writes, internal pages). That is the point of it, and it is opt-in beh
 | `user.idle`, `user.active` * | `idle` (threshold, s) |
 | `page.error` | `windowId`, `tabId`, `profile`, `url`, `status` |
 | `bookmarks.changed` | `profile`, `added`, `changed`, `removed` (bookmark ids, at most 1000 each), `count` |
-| `history.removed` | accepted by `subscribe`, not currently sent |
+| `history.removed` | `profiles` (every profile sharing that history), `all`, `ranges` (`{since, before}` in ms, `before` null when the range has no end), `urls` (query and fragment cut without `fullUrls`), `count` (of `urls`) |
 | `download.changed` | `id`, `change` (`added`/`updated`/`removed`), `state`, `paused`, `dangerous`, `awaitsKeep`, `filename`, `profile` |
 | `profile.changed` | `profile`, `change` (`created`/`updated`/`removed`), `name`, `keys` (what changed, `default` when it became the default); or `change: "reordered"`, `order` |
 | `permission.prompted` | `windowId`, `tabId`, `id`, `origin`, `permissions`, `queued` |
@@ -436,7 +436,10 @@ environment (no `ARDIA_TITLE`, no `ARDIA_URL`) and the runner never logs it.
   time of the last document commit (`committedAt`) and the main frame's HTTP status (`httpStatus`); a new
   `committedAt` is a document navigation, a new URL alone is same-document.
 - `bookmarks.changed` is one event per profile per change, for a title, address, folder or order change, never for
-  a favicon or a profile's bookmarks loading. `history.removed` is accepted by `subscribe` but not currently sent.
+  a favicon or a profile's bookmarks loading. `history.removed` passes on what the
+  engine's history deletes: the History page, Clear Browsing Data, `history.*`, sync and Chrome's own expiry. A big
+  deletion arrives as several events. `all` or a range names no pages, so ask `history.search` again. Pages kept only
+  in Ardia's own list, such as those of WebKit tabs, and deletions before a profile's history has loaded send nothing.
   `download.changed` skips progress: it's sent when a download starts, finishes, fails, pauses, resumes or is
   removed, or when it turns dangerous or waits to be kept.
 - `page.error` is sent once per committed main-frame document whose status is 400 to 599: never for subframes,
